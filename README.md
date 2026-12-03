@@ -1,12 +1,8 @@
 <p align="left">
-  <img src="./extension/icons/icon128.png" alt="Stream Studio Pro Icon" width="76" />
+  <img src="./assets/github_social_preview.png" alt="Stream Studio Pro — Local Live Stream Recorder & Media Studio" width="100%" />
 </p>
 
 # Stream Studio Pro (`v2.5.0`)
-
-<p align="left">
-  <img src="./assets/promo_small_440x280.png" alt="Stream Studio Pro Promotional Banner" width="440" />
-</p>
 
 **Stream Studio Pro** is a **100% local, privacy-first Chrome Extension (Manifest V3)** engineered for recording live broadcasts, capturing WebRTC video sessions with live layout switching, trimming video segments right inside your browser, and downloading HD videos, multi-slide posts, and `.zip` archives directly into your local `Downloads` folder.
 

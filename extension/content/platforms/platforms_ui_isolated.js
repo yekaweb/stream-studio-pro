@@ -1605,6 +1605,121 @@ ${author}: ${text}`);
     });
     bar.appendChild(bClean);
   }
+  function initCardHoverOverlay({
+    selector,
+    isEnabled = () => true,
+    getCardMeta,
+    onAction,
+    downloadSvg = "",
+    stackSvg = ""
+  }) {
+    if (typeof document === "undefined" || !selector || document.body?.dataset?.sspHoverOverlayBound) return;
+    if (document.body) document.body.dataset.sspHoverOverlayBound = "1";
+    let overlay = null;
+    let activeCard = null;
+    let activeMeta = null;
+    let hideTimer = null;
+    function ensureOverlay() {
+      if (!overlay || !document.body.contains(overlay)) {
+        overlay = document.createElement("div");
+        overlay.id = "sspCardHoverBar";
+        overlay.className = "dig-post-bar";
+        overlay.addEventListener("pointerenter", () => clearTimeout(hideTimer));
+        overlay.addEventListener("pointerleave", () => scheduleHide());
+        document.body.appendChild(overlay);
+      }
+      return overlay;
+    }
+    function hideOverlay() {
+      clearTimeout(hideTimer);
+      activeCard = null;
+      activeMeta = null;
+      if (overlay) {
+        overlay.classList.remove("visible");
+      }
+    }
+    function scheduleHide() {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => {
+        if (overlay && overlay.matches(":hover")) return;
+        hideOverlay();
+      }, 180);
+    }
+    function positionOverlay() {
+      if (!overlay || !activeCard || !document.contains(activeCard)) {
+        hideOverlay();
+        return;
+      }
+      const r = activeCard.getBoundingClientRect();
+      if (r.width < 140 || r.height < 120 || r.bottom < 0 || r.top > (window.innerHeight || 800)) {
+        hideOverlay();
+        return;
+      }
+      const top = Math.max(8, Math.min((window.innerHeight || 800) - 44, r.top + 10));
+      const left = Math.max(8, Math.min((window.innerWidth || 1280) - 220, r.left + 10));
+      overlay.style.setProperty("top", `${Math.round(top)}px`, "important");
+      overlay.style.setProperty("left", `${Math.round(left)}px`, "important");
+      overlay.style.setProperty("right", "auto", "important");
+      overlay.style.setProperty("bottom", "auto", "important");
+    }
+    function showForCard(card, meta) {
+      clearTimeout(hideTimer);
+      const bar = ensureOverlay();
+      const sameCard = activeCard === card && activeMeta?.itemId === meta.itemId && Boolean(activeMeta?.isMulti) === Boolean(meta.isMulti);
+      activeCard = card;
+      activeMeta = meta;
+      if (!sameCard) {
+        bar.innerHTML = "";
+        const bSingle = document.createElement("button");
+        bSingle.type = "button";
+        bSingle.className = "dig-pill-btn";
+        bSingle.innerHTML = `${downloadSvg}<span>${meta.singleLabel || "Save HD"}</span>`;
+        bSingle.addEventListener("click", (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          onAction(card, meta.itemId, "single", bSingle);
+        });
+        attachResolutionHoverBadge(bSingle, card);
+        bar.appendChild(bSingle);
+        if (meta.isMulti) {
+          const bAll = document.createElement("button");
+          bAll.type = "button";
+          bAll.className = "dig-pill-btn dig-pill-carousel";
+          bAll.innerHTML = `${stackSvg}<span>${meta.multiLabel || "All Slides"}</span>`;
+          bAll.addEventListener("click", (e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            onAction(card, meta.itemId, "picker", bAll);
+          });
+          bar.appendChild(bAll);
+        }
+      }
+      bar.classList.add("visible");
+      positionOverlay();
+    }
+    document.addEventListener("pointerover", (e) => {
+      if (!isEnabled()) return;
+      const t = e.target;
+      if (!t || typeof t.closest !== "function") return;
+      if (t.closest("#sspCardHoverBar") || t.closest("#desivdoIgPickerBackdrop") || t.closest("#desivdoIgFloatingBar")) return;
+      const card = t.closest(selector);
+      if (!card) return;
+      const meta = getCardMeta(card);
+      if (!meta) return;
+      showForCard(card, meta);
+    }, true);
+    document.addEventListener("pointerout", (e) => {
+      if (!activeCard) return;
+      const rel = e.relatedTarget;
+      if (rel && (rel.closest?.("#sspCardHoverBar") || activeCard.contains(rel))) return;
+      if (e.target === activeCard || activeCard.contains(e.target)) {
+        scheduleHide();
+      }
+    }, true);
+    window.addEventListener("scroll", () => {
+      if (activeCard) positionOverlay();
+    }, { passive: true, capture: true });
+  }
 
   // src/shared/toast_ui.js
   var toastTimer = null;
@@ -4092,47 +4207,25 @@ ${author}: ${text}`);
         }
       }
       return best;
-    }, enhanceCards = function() {
+    }, initPlatformHoverOverlay = function() {
       if (!adapter.cardSelector) return;
-      for (const card of document.querySelectorAll(adapter.cardSelector)) {
-        if (card.closest("#desivdoIgPickerBackdrop")) continue;
-        if (!card.querySelector("video, img, shreddit-player, shreddit-player-2, gallery-carousel")) continue;
-        const itemId = adapter.extractIdFromCard(card);
-        const mountHost = typeof adapter.getButtonHost === "function" ? adapter.getButtonHost(card) : card;
-        if (!mountHost) continue;
-        let bar = mountHost.querySelector(":scope > .dig-post-bar");
-        if (bar && bar.dataset.itemid === itemId) continue;
-        bar?.remove();
-        if (window.getComputedStyle(mountHost).position === "static") mountHost.style.position = "relative";
-        bar = document.createElement("div");
-        bar.className = "dig-post-bar";
-        bar.dataset.itemid = itemId;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "dig-pill-btn";
-        btn.innerHTML = `${DOWNLOAD_SVG2}<span>Save HD</span>`;
-        btn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          e.preventDefault();
-          handleMediaSave(card, itemId, "single", btn);
-        });
-        attachResolutionHoverBadge(btn, card);
-        bar.appendChild(btn);
-        const mediaCount = card.querySelectorAll('img[src*="pbs.twimg.com/media"], img[src*="i.redd.it"], img[src*="preview.redd.it"], gallery-carousel li').length;
-        if (mediaCount > 1) {
-          const btnAll = document.createElement("button");
-          btnAll.type = "button";
-          btnAll.className = "dig-pill-btn dig-pill-carousel";
-          btnAll.innerHTML = `${STACK_SVG}<span>All Slides</span>`;
-          btnAll.addEventListener("click", (e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            handleMediaSave(card, itemId, "picker", btnAll);
-          });
-          bar.appendChild(btnAll);
-        }
-        mountHost.appendChild(bar);
-      }
+      initCardHoverOverlay({
+        selector: adapter.cardSelector,
+        downloadSvg: DOWNLOAD_SVG2,
+        stackSvg: STACK_SVG,
+        getCardMeta: (card) => {
+          if (!card.querySelector("video, img, shreddit-player, shreddit-player-2, gallery-carousel")) return null;
+          const itemId = adapter.extractIdFromCard(card);
+          const mediaCount = card.querySelectorAll('img[src*="pbs.twimg.com/media"], img[src*="i.redd.it"], img[src*="preview.redd.it"], gallery-carousel li, ytd-backstage-image-renderer').length;
+          return {
+            itemId,
+            isMulti: mediaCount > 1,
+            singleLabel: "Save HD",
+            multiLabel: "All Slides"
+          };
+        },
+        onAction: (card, itemId, mode, btn) => handleMediaSave(card, itemId, mode, btn)
+      });
     }, syncFloatingBar = function() {
       const route = adapter.parseRoute(window.location.pathname, window.location.search);
       const recState = liveRecorder.getPublicState();
@@ -4225,13 +4318,6 @@ ${author}: ${text}`);
       appendVideoUtilityButtons(bar, liveRecorder, { enableSnap: prefs.enableSnapAndCleanLink !== false, onToast: showToast });
       document.body.appendChild(bar);
       attachFloatingBarEnhancements(bar, { allowMinimize: true, forceExpanded: false });
-    }, scheduleScan = function() {
-      if (scanTimer) return;
-      scanTimer = setTimeout(() => {
-        scanTimer = null;
-        enhanceCards();
-        syncFloatingBar();
-      }, 450);
     };
     window.__sspPlatformUiInitialized = true;
     const bridge = createWindowBridge("SSP_PLATFORM_BRIDGE", "ISOLATED", "data-ssp-platform-nonce");
@@ -4488,19 +4574,18 @@ ${author}: ${text}`);
     window.addEventListener("beforeunload", () => liveRecorder.handleBeforeUnload());
     window.addEventListener("pagehide", () => liveRecorder.handleBeforeUnload());
     let lastHref = window.location.href;
-    let scanTimer = null;
     async function init() {
       await loadPrefs();
-      enhanceCards();
+      initPlatformHoverOverlay();
       syncFloatingBar();
-      new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
+      window.addEventListener("popstate", () => syncFloatingBar());
+      window.addEventListener("yt-navigate-finish", () => syncFloatingBar());
       setInterval(() => {
         if (window.location.href !== lastHref) {
           lastHref = window.location.href;
-          enhanceCards();
           syncFloatingBar();
         }
-      }, 1e3);
+      }, 800);
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
     else init();

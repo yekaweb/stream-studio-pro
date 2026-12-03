@@ -5,11 +5,11 @@ import { buildDescriptiveFilename, buildMediaTargetFolder } from '../shared/file
 import { createLiveStreamRecorder } from '../shared/live_recorder.js';
 import {
   attachFloatingBarEnhancements,
-  attachResolutionHoverBadge,
   syncRuntimePrefs,
   mountActiveRecBar,
   updateLiveVuMeter,
-  appendVideoUtilityButtons
+  appendVideoUtilityButtons,
+  initCardHoverOverlay
 } from '../shared/floating_bar.js';
 import { showRichToast } from '../shared/toast_ui.js';
 import { bindCommandPaletteShortcut } from '../shared/command_palette.js';
@@ -293,42 +293,25 @@ if (adapter && !window.__sspPlatformUiInitialized) {
     }
   }
 
-  function enhanceCards() {
+  function initPlatformHoverOverlay() {
     if (!adapter.cardSelector) return;
-    for (const card of document.querySelectorAll(adapter.cardSelector)) {
-      if (card.closest('#desivdoIgPickerBackdrop')) continue;
-      if (!card.querySelector('video, img, shreddit-player, shreddit-player-2, gallery-carousel')) continue;
-      const itemId = adapter.extractIdFromCard(card);
-      const mountHost = typeof adapter.getButtonHost === 'function' ? adapter.getButtonHost(card) : card;
-      if (!mountHost) continue;
-      let bar = mountHost.querySelector(':scope > .dig-post-bar');
-      if (bar && bar.dataset.itemid === itemId) continue;
-      bar?.remove();
-      if (window.getComputedStyle(mountHost).position === 'static') mountHost.style.position = 'relative';
-
-      bar = document.createElement('div');
-      bar.className = 'dig-post-bar';
-      bar.dataset.itemid = itemId;
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'dig-pill-btn';
-      btn.innerHTML = `${DOWNLOAD_SVG}<span>Save HD</span>`;
-      btn.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); handleMediaSave(card, itemId, 'single', btn); });
-      attachResolutionHoverBadge(btn, card);
-      bar.appendChild(btn);
-
-      const mediaCount = card.querySelectorAll('img[src*="pbs.twimg.com/media"], img[src*="i.redd.it"], img[src*="preview.redd.it"], gallery-carousel li').length;
-      if (mediaCount > 1) {
-        const btnAll = document.createElement('button');
-        btnAll.type = 'button';
-        btnAll.className = 'dig-pill-btn dig-pill-carousel';
-        btnAll.innerHTML = `${STACK_SVG}<span>All Slides</span>`;
-        btnAll.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); handleMediaSave(card, itemId, 'picker', btnAll); });
-        bar.appendChild(btnAll);
-      }
-      mountHost.appendChild(bar);
-    }
+    initCardHoverOverlay({
+      selector: adapter.cardSelector,
+      downloadSvg: DOWNLOAD_SVG,
+      stackSvg: STACK_SVG,
+      getCardMeta: (card) => {
+        if (!card.querySelector('video, img, shreddit-player, shreddit-player-2, gallery-carousel')) return null;
+        const itemId = adapter.extractIdFromCard(card);
+        const mediaCount = card.querySelectorAll('img[src*="pbs.twimg.com/media"], img[src*="i.redd.it"], img[src*="preview.redd.it"], gallery-carousel li, ytd-backstage-image-renderer').length;
+        return {
+          itemId,
+          isMulti: mediaCount > 1,
+          singleLabel: 'Save HD',
+          multiLabel: 'All Slides'
+        };
+      },
+      onAction: (card, itemId, mode, btn) => handleMediaSave(card, itemId, mode, btn)
+    });
   }
 
   function syncFloatingBar() {
@@ -468,20 +451,15 @@ if (adapter && !window.__sspPlatformUiInitialized) {
   window.addEventListener('pagehide', () => liveRecorder.handleBeforeUnload());
 
   let lastHref = window.location.href;
-  let scanTimer = null;
-  function scheduleScan() {
-    if (scanTimer) return;
-    scanTimer = setTimeout(() => { scanTimer = null; enhanceCards(); syncFloatingBar(); }, 450);
-  }
-
   async function init() {
     await loadPrefs();
-    enhanceCards();
+    initPlatformHoverOverlay();
     syncFloatingBar();
-    new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
+    window.addEventListener('popstate', () => syncFloatingBar());
+    window.addEventListener('yt-navigate-finish', () => syncFloatingBar());
     setInterval(() => {
-      if (window.location.href !== lastHref) { lastHref = window.location.href; enhanceCards(); syncFloatingBar(); }
-    }, 1000);
+      if (window.location.href !== lastHref) { lastHref = window.location.href; syncFloatingBar(); }
+    }, 800);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });

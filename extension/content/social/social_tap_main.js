@@ -393,8 +393,8 @@
     }, scanSsrScripts = function() {
       try {
         for (const sc of document.querySelectorAll('script[type="application/json"]')) {
-          if (sc.dataset.sspScanned === "1") continue;
-          sc.dataset.sspScanned = "1";
+          if (scannedScripts.has(sc)) continue;
+          scannedScripts.add(sc);
           if (sc.textContent && sc.textContent.length > 100) vault.tryParseAndScanText(sc.textContent);
         }
       } catch (err) {
@@ -415,6 +415,7 @@
         });
       }, 450);
     });
+    const scannedScripts = /* @__PURE__ */ new WeakSet();
     async function apiFetchJson(url) {
       const headers = { "X-IG-App-ID": IG_APP_ID, "X-Requested-With": "XMLHttpRequest", Accept: "*/*" };
       const csrf = getCsrfToken();
@@ -513,7 +514,7 @@
           const reqUrl = typeof args[0] === "string" ? args[0] : args[0]?.url || "";
           if (["/graphql", "/api/v1/", "__a=1", "reels_media", "/media/", "/clips/"].some((p) => reqUrl.includes(p))) {
             const ct = (response.headers?.get("content-type") || "").toLowerCase();
-            if (ct.includes("json") || ct.includes("text") || ct === "") {
+            if (response.ok && response.body && !response.bodyUsed && ct.includes("json")) {
               response.clone().text().then(vault.tryParseAndScanText).catch((err) => log3.debug("fetch clone skipped", err));
             }
           }

@@ -21,6 +21,7 @@ if (!window.__sspTikTokMainInitialized) {
     }, 450);
   });
 
+  const scannedScripts = new WeakSet();
   function scanSsrState() {
     const selectors = [
       '#__UNIVERSAL_DATA_FOR_REHYDRATION__',
@@ -29,8 +30,8 @@ if (!window.__sspTikTokMainInitialized) {
     ];
     for (const sel of selectors) {
       for (const sc of document.querySelectorAll(sel)) {
-        if (sc.dataset.sspTtScanned === '1') continue;
-        sc.dataset.sspTtScanned = '1';
+        if (scannedScripts.has(sc)) continue;
+        scannedScripts.add(sc);
         if (sc.textContent && sc.textContent.length > 80) {
           vault.tryParseAndScanText(sc.textContent);
         }
@@ -70,7 +71,7 @@ if (!window.__sspTikTokMainInitialized) {
         const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
         if (['/api/recommend/', '/api/post/', '/api/item/', '/api/following/', '/api/explore/', '/api/search/', '/api/related/', '/api/favorite/', '/api/story/'].some((p) => reqUrl.includes(p))) {
           const ct = (response.headers?.get('content-type') || '').toLowerCase();
-          if (ct.includes('json') || ct.includes('text') || ct === '') {
+          if (response.ok && response.body && !response.bodyUsed && ct.includes('json')) {
             response.clone().text().then(vault.tryParseAndScanText).catch((err) => log.debug('TikTok fetch clone skipped', err));
           }
         }

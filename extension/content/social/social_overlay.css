@@ -25,6 +25,16 @@
   font-family: inherit !important;
 }
 
+#sspCardHoverBar.dig-post-bar {
+  position: fixed !important;
+  z-index: 2147483644 !important;
+  display: none !important;
+}
+
+#sspCardHoverBar.dig-post-bar.visible {
+  display: inline-flex !important;
+}
+
 .dig-pill-btn {
   display: inline-flex !important;
   align-items: center !important;

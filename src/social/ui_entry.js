@@ -5,11 +5,11 @@ import { buildDescriptiveFilename, buildMediaTargetFolder } from '../shared/file
 import { createLiveStreamRecorder } from '../shared/live_recorder.js';
 import {
   attachFloatingBarEnhancements,
-  attachResolutionHoverBadge,
   syncRuntimePrefs,
   mountActiveRecBar,
   updateLiveVuMeter,
-  appendVideoUtilityButtons
+  appendVideoUtilityButtons,
+  initCardHoverOverlay
 } from '../shared/floating_bar.js';
 import { showRichToast } from '../shared/toast_ui.js';
 import { bindCommandPaletteShortcut } from '../shared/command_palette.js';
@@ -354,42 +354,24 @@ if (!window.__sspSocialUiInitialized) {
     }
   });
 
-  function enhanceArticles() {
-    const articles = Array.from(document.querySelectorAll('article'));
-    const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => !d.querySelector('article') && (d.querySelector('video') || d.querySelectorAll('img').length >= 2));
-
-    for (const container of [...articles, ...dialogs]) {
-      if (container.closest('#desivdoIgPickerBackdrop')) continue;
-      if (!container.querySelector('video, img[srcset], img[src*="cdninstagram"], img[src*="fbcdn"]')) continue;
-
-      const shortcode = extractShortcode(container);
-      const isCarousel = looksLikeCarousel(container);
-      let bar = container.querySelector(':scope > .dig-post-bar, .dig-post-bar');
-      if (bar && bar.dataset.shortcode === shortcode && bar.dataset.carousel === (isCarousel ? '1' : '0')) continue;
-      if (bar) bar.remove();
-      if (window.getComputedStyle(container).position === 'static') container.style.position = 'relative';
-
-      bar = document.createElement('div');
-      bar.className = 'dig-post-bar';
-      bar.dataset.shortcode = shortcode;
-      bar.dataset.carousel = isCarousel ? '1' : '0';
-
-      const btnSingle = document.createElement('button');
-      btnSingle.type = 'button'; btnSingle.className = 'dig-pill-btn';
-      btnSingle.innerHTML = `${DOWNLOAD_SVG}<span>${isCarousel ? 'This Slide' : 'Save HD'}</span>`;
-      btnSingle.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); handlePostSave(container, shortcode, 'single', btnSingle); });
-      attachResolutionHoverBadge(btnSingle, container);
-      bar.appendChild(btnSingle);
-
-      if (isCarousel) {
-        const btnAll = document.createElement('button');
-        btnAll.type = 'button'; btnAll.className = 'dig-pill-btn dig-pill-carousel';
-        btnAll.innerHTML = `${STACK_SVG}<span>All Slides</span>`;
-        btnAll.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); handlePostSave(container, shortcode, 'picker', btnAll); });
-        bar.appendChild(btnAll);
-      }
-      container.appendChild(bar);
-    }
+  function initSocialHoverOverlay() {
+    initCardHoverOverlay({
+      selector: 'article, div[role="dialog"]',
+      downloadSvg: DOWNLOAD_SVG,
+      stackSvg: STACK_SVG,
+      getCardMeta: (container) => {
+        if (!container.querySelector('video, img[srcset], img[src*="cdninstagram"], img[src*="fbcdn"]')) return null;
+        const shortcode = extractShortcode(container);
+        const isCarousel = looksLikeCarousel(container);
+        return {
+          itemId: shortcode,
+          isMulti: isCarousel,
+          singleLabel: isCarousel ? 'This Slide' : 'Save HD',
+          multiLabel: 'All Slides'
+        };
+      },
+      onAction: (card, itemId, mode, btn) => handlePostSave(card, itemId, mode, btn)
+    });
   }
 
   function syncFloatingRouteBar() {
@@ -489,20 +471,14 @@ if (!window.__sspSocialUiInitialized) {
   window.addEventListener('pagehide', () => liveRecorder.handleBeforeUnload());
 
   let lastHref = window.location.href;
-  let scanTimer = null;
-  function scheduleScan() {
-    if (scanTimer) return;
-    scanTimer = setTimeout(() => { scanTimer = null; enhanceArticles(); syncFloatingRouteBar(); }, 350);
-  }
-
   async function init() {
     await loadPrefs();
-    enhanceArticles();
+    initSocialHoverOverlay();
     syncFloatingRouteBar();
-    new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
+    window.addEventListener('popstate', () => syncFloatingRouteBar());
     setInterval(() => {
-      if (window.location.href !== lastHref) { lastHref = window.location.href; enhanceArticles(); syncFloatingRouteBar(); }
-    }, 900);
+      if (window.location.href !== lastHref) { lastHref = window.location.href; syncFloatingRouteBar(); }
+    }, 800);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });

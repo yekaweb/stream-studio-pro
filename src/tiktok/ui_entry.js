@@ -5,11 +5,11 @@ import { buildDescriptiveFilename, buildMediaTargetFolder } from '../shared/file
 import { createLiveStreamRecorder } from '../shared/live_recorder.js';
 import {
   attachFloatingBarEnhancements,
-  attachResolutionHoverBadge,
   syncRuntimePrefs,
   mountActiveRecBar,
   updateLiveVuMeter,
-  appendVideoUtilityButtons
+  appendVideoUtilityButtons,
+  initCardHoverOverlay
 } from '../shared/floating_bar.js';
 import { showRichToast } from '../shared/toast_ui.js';
 import { bindCommandPaletteShortcut } from '../shared/command_palette.js';
@@ -331,47 +331,25 @@ if (!window.__sspTikTokUiInitialized) {
     }
   });
 
-  function enhanceTikTokCards() {
-    const route = parseTikTokRoute(window.location.pathname);
-    if (route.kind === 'live') return;
-
-    const containers = Array.from(document.querySelectorAll(
-      '[data-e2e="recommend-list-item-container"], [data-e2e="browse-video"], article[data-e2e="recommend-list-item-container"], div[class*="DivVideoWrapper"]'
-    ));
-
-    for (const container of containers) {
-      if (container.closest('#desivdoIgPickerBackdrop')) continue;
-      const r = container.getBoundingClientRect();
-      if (r.width < 150 || r.height < 150) continue;
-
-      const itemId = extractItemIdFromContainer(container);
-      const isPhotoMode = Boolean(container.querySelector('[class*="Photo"], .swiper-wrapper, a[href*="/photo/"]'));
-      let bar = container.querySelector(':scope > .dig-post-bar');
-      if (bar && bar.dataset.itemid === itemId && bar.dataset.photo === (isPhotoMode ? '1' : '0')) continue;
-      bar?.remove();
-      if (window.getComputedStyle(container).position === 'static') container.style.position = 'relative';
-
-      bar = document.createElement('div');
-      bar.className = 'dig-post-bar';
-      bar.dataset.itemid = itemId;
-      bar.dataset.photo = isPhotoMode ? '1' : '0';
-
-      const btnSingle = document.createElement('button');
-      btnSingle.type = 'button'; btnSingle.className = 'dig-pill-btn';
-      btnSingle.innerHTML = `${DOWNLOAD_SVG}<span>${isPhotoMode ? 'Save Slide' : 'Save HD'}</span>`;
-      btnSingle.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); handleTikTokSave(container, itemId, 'single', btnSingle); });
-      attachResolutionHoverBadge(btnSingle, container);
-      bar.appendChild(btnSingle);
-
-      if (isPhotoMode) {
-        const btnAll = document.createElement('button');
-        btnAll.type = 'button'; btnAll.className = 'dig-pill-btn dig-pill-carousel';
-        btnAll.innerHTML = `${STACK_SVG}<span>All Slides</span>`;
-        btnAll.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); handleTikTokSave(container, itemId, 'picker', btnAll); });
-        bar.appendChild(btnAll);
-      }
-      container.appendChild(bar);
-    }
+  function initTikTokHoverOverlay() {
+    initCardHoverOverlay({
+      selector: '[data-e2e="recommend-list-item-container"], [data-e2e="browse-video"], [data-e2e="user-post-item"], div[class*="DivItemContainer"], div[class*="DivVideoWrapper"]',
+      isEnabled: () => parseTikTokRoute(window.location.pathname).kind !== 'live',
+      downloadSvg: DOWNLOAD_SVG,
+      stackSvg: STACK_SVG,
+      getCardMeta: (container) => {
+        if (!container.querySelector('video, img')) return null;
+        const itemId = extractItemIdFromContainer(container);
+        const isPhotoMode = Boolean(container.querySelector('[class*="Photo"], .swiper-wrapper, a[href*="/photo/"]'));
+        return {
+          itemId,
+          isMulti: isPhotoMode,
+          singleLabel: isPhotoMode ? 'Save Slide' : 'Save HD',
+          multiLabel: 'All Slides'
+        };
+      },
+      onAction: (card, itemId, mode, btn) => handleTikTokSave(card, itemId, mode, btn)
+    });
   }
 
   function syncFloatingRouteBar() {
@@ -477,20 +455,14 @@ if (!window.__sspTikTokUiInitialized) {
   window.addEventListener('pagehide', () => liveRecorder.handleBeforeUnload());
 
   let lastHref = window.location.href;
-  let scanTimer = null;
-  function scheduleScan() {
-    if (scanTimer) return;
-    scanTimer = setTimeout(() => { scanTimer = null; enhanceTikTokCards(); syncFloatingRouteBar(); }, 400);
-  }
-
   async function init() {
     await loadPrefs();
-    enhanceTikTokCards();
+    initTikTokHoverOverlay();
     syncFloatingRouteBar();
-    new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
+    window.addEventListener('popstate', () => syncFloatingRouteBar());
     setInterval(() => {
-      if (window.location.href !== lastHref) { lastHref = window.location.href; enhanceTikTokCards(); syncFloatingRouteBar(); }
-    }, 900);
+      if (window.location.href !== lastHref) { lastHref = window.location.href; syncFloatingRouteBar(); }
+    }, 800);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });

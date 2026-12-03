@@ -1605,6 +1605,121 @@ ${author}: ${text}`);
     });
     bar.appendChild(bClean);
   }
+  function initCardHoverOverlay({
+    selector,
+    isEnabled = () => true,
+    getCardMeta,
+    onAction,
+    downloadSvg = "",
+    stackSvg = ""
+  }) {
+    if (typeof document === "undefined" || !selector || document.body?.dataset?.sspHoverOverlayBound) return;
+    if (document.body) document.body.dataset.sspHoverOverlayBound = "1";
+    let overlay = null;
+    let activeCard = null;
+    let activeMeta = null;
+    let hideTimer = null;
+    function ensureOverlay() {
+      if (!overlay || !document.body.contains(overlay)) {
+        overlay = document.createElement("div");
+        overlay.id = "sspCardHoverBar";
+        overlay.className = "dig-post-bar";
+        overlay.addEventListener("pointerenter", () => clearTimeout(hideTimer));
+        overlay.addEventListener("pointerleave", () => scheduleHide());
+        document.body.appendChild(overlay);
+      }
+      return overlay;
+    }
+    function hideOverlay() {
+      clearTimeout(hideTimer);
+      activeCard = null;
+      activeMeta = null;
+      if (overlay) {
+        overlay.classList.remove("visible");
+      }
+    }
+    function scheduleHide() {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => {
+        if (overlay && overlay.matches(":hover")) return;
+        hideOverlay();
+      }, 180);
+    }
+    function positionOverlay() {
+      if (!overlay || !activeCard || !document.contains(activeCard)) {
+        hideOverlay();
+        return;
+      }
+      const r = activeCard.getBoundingClientRect();
+      if (r.width < 140 || r.height < 120 || r.bottom < 0 || r.top > (window.innerHeight || 800)) {
+        hideOverlay();
+        return;
+      }
+      const top = Math.max(8, Math.min((window.innerHeight || 800) - 44, r.top + 10));
+      const left = Math.max(8, Math.min((window.innerWidth || 1280) - 220, r.left + 10));
+      overlay.style.setProperty("top", `${Math.round(top)}px`, "important");
+      overlay.style.setProperty("left", `${Math.round(left)}px`, "important");
+      overlay.style.setProperty("right", "auto", "important");
+      overlay.style.setProperty("bottom", "auto", "important");
+    }
+    function showForCard(card, meta) {
+      clearTimeout(hideTimer);
+      const bar = ensureOverlay();
+      const sameCard = activeCard === card && activeMeta?.itemId === meta.itemId && Boolean(activeMeta?.isMulti) === Boolean(meta.isMulti);
+      activeCard = card;
+      activeMeta = meta;
+      if (!sameCard) {
+        bar.innerHTML = "";
+        const bSingle = document.createElement("button");
+        bSingle.type = "button";
+        bSingle.className = "dig-pill-btn";
+        bSingle.innerHTML = `${downloadSvg}<span>${meta.singleLabel || "Save HD"}</span>`;
+        bSingle.addEventListener("click", (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          onAction(card, meta.itemId, "single", bSingle);
+        });
+        attachResolutionHoverBadge(bSingle, card);
+        bar.appendChild(bSingle);
+        if (meta.isMulti) {
+          const bAll = document.createElement("button");
+          bAll.type = "button";
+          bAll.className = "dig-pill-btn dig-pill-carousel";
+          bAll.innerHTML = `${stackSvg}<span>${meta.multiLabel || "All Slides"}</span>`;
+          bAll.addEventListener("click", (e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            onAction(card, meta.itemId, "picker", bAll);
+          });
+          bar.appendChild(bAll);
+        }
+      }
+      bar.classList.add("visible");
+      positionOverlay();
+    }
+    document.addEventListener("pointerover", (e) => {
+      if (!isEnabled()) return;
+      const t = e.target;
+      if (!t || typeof t.closest !== "function") return;
+      if (t.closest("#sspCardHoverBar") || t.closest("#desivdoIgPickerBackdrop") || t.closest("#desivdoIgFloatingBar")) return;
+      const card = t.closest(selector);
+      if (!card) return;
+      const meta = getCardMeta(card);
+      if (!meta) return;
+      showForCard(card, meta);
+    }, true);
+    document.addEventListener("pointerout", (e) => {
+      if (!activeCard) return;
+      const rel = e.relatedTarget;
+      if (rel && (rel.closest?.("#sspCardHoverBar") || activeCard.contains(rel))) return;
+      if (e.target === activeCard || activeCard.contains(e.target)) {
+        scheduleHide();
+      }
+    }, true);
+    window.addEventListener("scroll", () => {
+      if (activeCard) positionOverlay();
+    }, { passive: true, capture: true });
+  }
 
   // src/shared/toast_ui.js
   var toastTimer = null;
@@ -2272,47 +2387,24 @@ ${author}: ${text}`);
         onToast: showToast,
         onShowFile: (fileName) => sendBg({ type: "SHOW_LAST_DOWNLOAD_BY_NAME", fileName })
       });
-    }, enhanceArticles = function() {
-      const articles = Array.from(document.querySelectorAll("article"));
-      const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => !d.querySelector("article") && (d.querySelector("video") || d.querySelectorAll("img").length >= 2));
-      for (const container of [...articles, ...dialogs]) {
-        if (container.closest("#desivdoIgPickerBackdrop")) continue;
-        if (!container.querySelector('video, img[srcset], img[src*="cdninstagram"], img[src*="fbcdn"]')) continue;
-        const shortcode = extractShortcode(container);
-        const isCarousel = looksLikeCarousel(container);
-        let bar = container.querySelector(":scope > .dig-post-bar, .dig-post-bar");
-        if (bar && bar.dataset.shortcode === shortcode && bar.dataset.carousel === (isCarousel ? "1" : "0")) continue;
-        if (bar) bar.remove();
-        if (window.getComputedStyle(container).position === "static") container.style.position = "relative";
-        bar = document.createElement("div");
-        bar.className = "dig-post-bar";
-        bar.dataset.shortcode = shortcode;
-        bar.dataset.carousel = isCarousel ? "1" : "0";
-        const btnSingle = document.createElement("button");
-        btnSingle.type = "button";
-        btnSingle.className = "dig-pill-btn";
-        btnSingle.innerHTML = `${DOWNLOAD_SVG2}<span>${isCarousel ? "This Slide" : "Save HD"}</span>`;
-        btnSingle.addEventListener("click", (e) => {
-          e.stopPropagation();
-          e.preventDefault();
-          handlePostSave(container, shortcode, "single", btnSingle);
-        });
-        attachResolutionHoverBadge(btnSingle, container);
-        bar.appendChild(btnSingle);
-        if (isCarousel) {
-          const btnAll = document.createElement("button");
-          btnAll.type = "button";
-          btnAll.className = "dig-pill-btn dig-pill-carousel";
-          btnAll.innerHTML = `${STACK_SVG}<span>All Slides</span>`;
-          btnAll.addEventListener("click", (e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            handlePostSave(container, shortcode, "picker", btnAll);
-          });
-          bar.appendChild(btnAll);
-        }
-        container.appendChild(bar);
-      }
+    }, initSocialHoverOverlay = function() {
+      initCardHoverOverlay({
+        selector: 'article, div[role="dialog"]',
+        downloadSvg: DOWNLOAD_SVG2,
+        stackSvg: STACK_SVG,
+        getCardMeta: (container) => {
+          if (!container.querySelector('video, img[srcset], img[src*="cdninstagram"], img[src*="fbcdn"]')) return null;
+          const shortcode = extractShortcode(container);
+          const isCarousel = looksLikeCarousel(container);
+          return {
+            itemId: shortcode,
+            isMulti: isCarousel,
+            singleLabel: isCarousel ? "This Slide" : "Save HD",
+            multiLabel: "All Slides"
+          };
+        },
+        onAction: (card, itemId, mode, btn) => handlePostSave(card, itemId, mode, btn)
+      });
     }, syncFloatingRouteBar = function() {
       const route = parseSocialRoute(window.location.pathname);
       const recState = liveRecorder.getPublicState();
@@ -2433,13 +2525,6 @@ ${author}: ${text}`);
         return;
       }
       showToast('Click "Save HD" on any post, reel, story, or live stream.', "info");
-    }, scheduleScan = function() {
-      if (scanTimer) return;
-      scanTimer = setTimeout(() => {
-        scanTimer = null;
-        enhanceArticles();
-        syncFloatingRouteBar();
-      }, 350);
     };
     window.__sspSocialUiInitialized = true;
     const bridge = createWindowBridge("SSP_SOCIAL_BRIDGE", "ISOLATED", "data-ssp-social-nonce");
@@ -2685,19 +2770,17 @@ ${author}: ${text}`);
     window.addEventListener("beforeunload", () => liveRecorder.handleBeforeUnload());
     window.addEventListener("pagehide", () => liveRecorder.handleBeforeUnload());
     let lastHref = window.location.href;
-    let scanTimer = null;
     async function init() {
       await loadPrefs();
-      enhanceArticles();
+      initSocialHoverOverlay();
       syncFloatingRouteBar();
-      new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
+      window.addEventListener("popstate", () => syncFloatingRouteBar());
       setInterval(() => {
         if (window.location.href !== lastHref) {
           lastHref = window.location.href;
-          enhanceArticles();
           syncFloatingRouteBar();
         }
-      }, 900);
+      }, 800);
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
     else init();

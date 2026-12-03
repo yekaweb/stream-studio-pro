@@ -2058,8 +2058,8 @@
       }
       if (!adapter.keywords?.length) return;
       for (const sc of document.querySelectorAll('script[type="application/json"], script#__NEXT_DATA__, script#__PWS_DATA__')) {
-        if (sc.dataset.sspPlScanned === "1") continue;
-        sc.dataset.sspPlScanned = "1";
+        if (scannedScripts.has(sc)) continue;
+        scannedScripts.add(sc);
         if (sc.textContent && sc.textContent.length > 80) tryParseText(sc.textContent);
       }
     };
@@ -2067,6 +2067,7 @@
     const bridge = createWindowBridge("SSP_PLATFORM_BRIDGE", "MAIN", "data-ssp-platform-nonce");
     const recordsById = new LruMap(350);
     let notifyTimer = null;
+    const scannedScripts = /* @__PURE__ */ new WeakSet();
     if (adapter.apiPatterns?.length > 0) {
       try {
         const origFetch = window.fetch.bind(window);
@@ -2076,7 +2077,7 @@
             const reqUrl = typeof args[0] === "string" ? args[0] : args[0]?.url || "";
             if (adapter.apiPatterns.some((p) => reqUrl.includes(p))) {
               const ct = (response.headers?.get("content-type") || "").toLowerCase();
-              if (ct.includes("json") || ct.includes("text") || ct === "") {
+              if (response.ok && response.body && !response.bodyUsed && ct.includes("json")) {
                 response.clone().text().then(tryParseText).catch((err) => log2.debug("fetch clone skipped", err));
               }
             }

@@ -50,14 +50,15 @@ if (adapter && !window.__sspPlatformMainInitialized) {
     }
   }
 
+  const scannedScripts = new WeakSet();
   function scanSsrScripts() {
     if (typeof adapter.scanPageGlobals === 'function') {
       adapter.scanPageGlobals(ingestJson);
     }
     if (!adapter.keywords?.length) return;
     for (const sc of document.querySelectorAll('script[type="application/json"], script#__NEXT_DATA__, script#__PWS_DATA__')) {
-      if (sc.dataset.sspPlScanned === '1') continue;
-      sc.dataset.sspPlScanned = '1';
+      if (scannedScripts.has(sc)) continue;
+      scannedScripts.add(sc);
       if (sc.textContent && sc.textContent.length > 80) tryParseText(sc.textContent);
     }
   }
@@ -71,7 +72,7 @@ if (adapter && !window.__sspPlatformMainInitialized) {
           const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
           if (adapter.apiPatterns.some((p) => reqUrl.includes(p))) {
             const ct = (response.headers?.get('content-type') || '').toLowerCase();
-            if (ct.includes('json') || ct.includes('text') || ct === '') {
+            if (response.ok && response.body && !response.bodyUsed && ct.includes('json')) {
               response.clone().text().then(tryParseText).catch((err) => log.debug('fetch clone skipped', err));
             }
           }

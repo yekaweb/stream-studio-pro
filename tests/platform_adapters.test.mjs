@@ -191,6 +191,29 @@ test('extractPinterestRecordsFromJson upgrades image pins to originals and track
   assert.equal(exactRecs.length, 1);
   assert.equal(exactRecs[0].items[0].url, 'https://i.pinimg.com/originals/aa/bb/dd.png');
   assert.equal(exactRecs[0].items[0].isExactOriginal, true);
+
+  const alphaPinId = 'Ab3eaiNal4Mqo5dOFCTDBN79KyHwVD5sJ2gmni0lVxyzIFN9Wf3E4dvBoPZy50i3HLbOIjLUpMCZ9CY88RO2_3c';
+  const videoRecs = extractPinterestRecordsFromJson({
+    id: alphaPinId,
+    pinner: { username: 'creator_vids' },
+    videos: {
+      video_list: {
+        V_720P: { url: 'https://v1.pinimg.com/videos/iht/720p/12/34/56/clip.mp4', width: 720, height: 1280 }
+      }
+    },
+    images: { orig: { url: 'https://i.pinimg.com/originals/12/34/56/cover.jpg' } }
+  });
+  assert.equal(videoRecs.length, 1);
+  assert.equal(videoRecs[0].id, alphaPinId);
+  assert.equal(videoRecs[0].items[0].kind, 'video');
+  assert.equal(videoRecs[0].items[0].url, 'https://v1.pinimg.com/videos/iht/720p/12/34/56/clip.mp4');
+
+  const hlsOnlyRecs = extractPinterestRecordsFromJson({
+    id: alphaPinId,
+    videos: { video_list: { V_HLSV4: { url: 'https://v1.pinimg.com/videos/iht/hls/stream.m3u8' } } },
+    images: { orig: { url: 'https://i.pinimg.com/originals/12/34/56/cover.jpg' } }
+  });
+  assert.equal(hlsOnlyRecs.length, 0);
 });
 
 test('extractAparatRecordsFromJson selects highest quality MP4 stream', () => {

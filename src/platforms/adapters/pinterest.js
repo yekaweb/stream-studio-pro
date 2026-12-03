@@ -19,8 +19,8 @@ export function extractPinterestRecordsFromJson(obj, out = [], depth = 0, seen =
     return out;
   }
 
-  const id = String(obj.id || '').trim();
-  if (id && /^\d{8,}$/.test(id) && (obj.images || obj.videos || obj.story_pin_data)) {
+  const id = String(obj.id || obj.pin_id || '').trim();
+  if (id && /^[A-Za-z0-9_-]{8,}$/.test(id) && (obj.images || obj.videos || obj.story_pin_data)) {
     const username = String(obj.pinner?.username || obj.native_creator?.username || 'pinterest_user').trim();
     const takenAt = obj.created_at ? Math.floor(Date.parse(obj.created_at) / 1000) || 0 : 0;
     const items = [];
@@ -57,8 +57,8 @@ export function extractPinterestRecordsFromJson(obj, out = [], depth = 0, seen =
       }
     }
 
-    // 3. Original-resolution Image Pin
-    if (items.length === 0 && obj.images) {
+    // 3. Original-resolution Image Pin (skip image fallback if video_list exists without MP4 yet so resolveOnDemand fetches MP4)
+    if (items.length === 0 && obj.images && !obj.videos?.video_list) {
       const exactOrigObj = obj.images.orig || null;
       const bestObj = exactOrigObj || obj.images['1200x'] || obj.images['736x'] || obj.images['564x'] || obj.images['474x'] || obj.images['236x'] || null;
       const exactOrig = exactOrigObj?.url || '';
@@ -105,11 +105,11 @@ export const pinterestAdapter = {
   hosts: ['pinterest.com'],
   apiPatterns: ['/resource/', '/api/', 'PinResource', 'UserPinsResource', 'HomefeedResource'],
   keywords: ['i.pinimg.com', 'video_list', 'story_pin_data'],
-  cardSelector: '[data-test-id="pin"], [data-test-id="closeup-body-image-container"]',
+  cardSelector: '[data-test-id="pin"], [data-test-id="closeup-body-image-container"], [data-test-id="story-pin-closeup-page"], [data-test-id="pin-visual-wrapper"], [data-test-id="closeup-container"]',
   extractRecordsFromJson: extractPinterestRecordsFromJson,
 
   parseRoute(pathname) {
-    const m = pathname.match(/^\/pin\/(\d+)/);
+    const m = pathname.match(/^\/pin\/([A-Za-z0-9_-]+)/);
     if (m) return { kind: 'post', username: 'pinterest', itemId: m[1] };
     return { kind: 'feed', username: '', itemId: '' };
   },
@@ -118,8 +118,10 @@ export const pinterestAdapter = {
     const idAttr = card.getAttribute?.('data-test-pin-id') || '';
     if (idAttr) return idAttr;
     const a = card.querySelector('a[href*="/pin/"]');
-    const m = (a?.getAttribute('href') || '').match(/\/pin\/(\d+)/);
-    return m?.[1] || '';
+    const m = (a?.getAttribute('href') || '').match(/\/pin\/([A-Za-z0-9_-]+)/);
+    if (m?.[1]) return m[1];
+    const pageMatch = window.location.pathname.match(/^\/pin\/([A-Za-z0-9_-]+)/);
+    return pageMatch?.[1] || '';
   },
 
   extractUserFromCard() {
@@ -127,7 +129,24 @@ export const pinterestAdapter = {
   },
 
   extractDomFallback(card, itemId, username) {
-    const img = card.querySelector('img[src*="i.pinimg.com"]');
+    const scope = (card === document)
+      ? (document.querySelector('[data-test-id="closeup-container"], [data-test-id="story-pin-closeup-page"], [data-test-id="closeup-body-image-container"], main') || document)
+      : card;
+
+    const vid = scope.querySelector('video');
+    const vidSrc = vid?.currentSrc || vid?.src || '';
+    if (vidSrc && vidSrc.startsWith('http') && vidSrc.includes('.mp4')) {
+      return {
+        id: itemId || String(Date.now()),
+        username,
+        postType: 'video',
+        takenAt: 0,
+        items: [{ index: 0, pk: itemId || String(Date.now()), kind: 'video', url: vidSrc, thumb: vid?.poster || '', isExactOriginal: true, takenAt: 0 }]
+      };
+    }
+    if (vid && card === document) return null;
+
+    const img = scope.querySelector('img[src*="i.pinimg.com"]');
     if (!img?.src) return null;
     const orig = upgradePinImage(img.src);
     return {
@@ -141,7 +160,7 @@ export const pinterestAdapter = {
 
   async resolveOnDemand(itemId) {
     const pinId = String(itemId || '').trim();
-    if (!/^\d{8,}$/.test(pinId)) return null;
+    if (!pinId || !/^[A-Za-z0-9_-]{8,}$/.test(pinId)) return null;
 
     // 1. Fast internal Pinterest PinResource JSON endpoint (authenticated session)
     try {
@@ -161,7 +180,7 @@ export const pinterestAdapter = {
       log.debug('PinResource fetch fallback', err);
     }
 
-    // 2. Fallback: fetch the pin HTML page and extract embedded JSON / originals URL
+    // 2. Fallback: fetch the pin HTML page and extract embedded JSON / video MP4 / originals URL
     try {
       const res = await fetch(`https://www.pinterest.com/pin/${pinId}/`, { credentials: 'include' });
       if (!res.ok) return null;
@@ -169,7 +188,7 @@ export const pinterestAdapter = {
       const doc = new DOMParser().parseFromString(html, 'text/html');
       for (const sc of doc.querySelectorAll('script[type="application/json"], script#__PWS_DATA__')) {
         const txt = sc.textContent?.trim();
-        if (!txt || !txt.includes('i.pinimg.com')) continue;
+        if (!txt || (!txt.includes('i.pinimg.com') && !txt.includes('v1.pinimg.com'))) continue;
         try {
           const records = extractPinterestRecordsFromJson(JSON.parse(txt));
           const match = records.find((r) => r.id === pinId) || records[0];
@@ -177,6 +196,16 @@ export const pinterestAdapter = {
         } catch (err) {
           log.debug('Pin HTML JSON parse skipped', err);
         }
+      }
+      const mp4Match = html.match(/https:\/\/v\d*\.pinimg\.com\/videos\/[^"'\s\\<>]+\.mp4/);
+      if (mp4Match) {
+        return {
+          id: pinId,
+          username: 'pinterest',
+          postType: 'video',
+          takenAt: 0,
+          items: [{ index: 0, pk: pinId, kind: 'video', url: mp4Match[0], thumb: '', isExactOriginal: true, takenAt: 0 }]
+        };
       }
       const origMatch = html.match(/https:\/\/i\.pinimg\.com\/originals\/[^"'\s\\<>]+/);
       if (origMatch) {

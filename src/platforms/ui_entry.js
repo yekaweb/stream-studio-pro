@@ -286,8 +286,8 @@ if (adapter && !window.__sspPlatformUiInitialized) {
   }
 
   async function handleMediaSave(cardEl, itemIdHint = '', actionMode = 'single', btnEl = null) {
-    const targetCard = cardEl || findBestVisibleCard();
     const route = adapter.parseRoute(window.location.pathname, window.location.search);
+    const targetCard = cardEl || (route.itemId ? null : findBestVisibleCard());
     const itemId = itemIdHint || (targetCard ? adapter.extractIdFromCard(targetCard) : '') || route.itemId || '';
     const fallbackUser = (targetCard ? adapter.extractUserFromCard(targetCard) : '') || route.username || adapter.id;
     const origHtml = btnEl ? btnEl.innerHTML : '';

@@ -2893,11 +2893,19 @@ ${author}: ${text}`);
       const items = [];
       if (Array.isArray(obj.story_pin_data?.pages) && obj.story_pin_data.pages.length > 0) {
         obj.story_pin_data.pages.forEach((page, idx) => {
+          const pageVList = page.video?.video_list;
+          if (pageVList) {
+            const mp4 = Object.values(pageVList).filter((v) => v?.url && String(v.url).includes(".mp4")).sort((a, b) => (Number(b.width) || 0) - (Number(a.width) || 0))[0];
+            if (mp4?.url) {
+              items.push({ index: idx, pk: `${id}_${idx + 1}`, kind: "video", url: mp4.url, thumb: mp4.thumbnail || "", takenAt });
+              return;
+            }
+          }
           const blocks = Array.isArray(page.blocks) ? page.blocks : [];
           for (const blk of blocks) {
             const vList = blk.video?.video_list;
             if (vList) {
-              const mp4 = Object.values(vList).find((v) => v?.url && String(v.url).includes(".mp4"));
+              const mp4 = Object.values(vList).filter((v) => v?.url && String(v.url).includes(".mp4")).sort((a, b) => (Number(b.width) || 0) - (Number(a.width) || 0))[0];
               if (mp4?.url) {
                 items.push({ index: idx, pk: `${id}_${idx + 1}`, kind: "video", url: mp4.url, thumb: mp4.thumbnail || "", takenAt });
                 return;
@@ -2969,12 +2977,15 @@ ${author}: ${text}`);
       return { kind: "feed", username: "", itemId: "" };
     },
     extractIdFromCard(card) {
+      const pageMatch = window.location.pathname.match(/^\/pin\/([A-Za-z0-9_-]+)/);
+      if (pageMatch?.[1] && card?.matches?.('[data-test-id="closeup-container"], [data-test-id="story-pin-closeup-page"], [data-test-id="closeup-body-image-container"], [data-test-id="pin-visual-wrapper"]')) {
+        return pageMatch[1];
+      }
       const idAttr = card.getAttribute?.("data-test-pin-id") || "";
       if (idAttr) return idAttr;
       const a = card.querySelector('a[href*="/pin/"]');
       const m = (a?.getAttribute("href") || "").match(/\/pin\/([A-Za-z0-9_-]+)/);
       if (m?.[1]) return m[1];
-      const pageMatch = window.location.pathname.match(/^\/pin\/([A-Za-z0-9_-]+)/);
       return pageMatch?.[1] || "";
     },
     extractUserFromCard() {
@@ -4600,16 +4611,18 @@ ${author}: ${text}`);
         ext: item.kind === "video" ? "mp4" : inferImageExt(item.url),
         template: prefs.filenameTemplate
       });
-      const tryBlobDownload = async () => {
-        const r = await fetch(item.url, { credentials: "include" });
+      const tryBlobDownload = async (targetUrl = item.url, overrideFilename = filename) => {
+        const r = await fetch(targetUrl, { credentials: "include" });
         if (!r.ok) return null;
+        const ct = (r.headers.get("content-type") || "").toLowerCase();
+        if (ct.includes("xml") || ct.includes("html") || ct.includes("text/plain")) return null;
         const blob = await r.blob();
         if (!blob || blob.size < 256) return null;
-        await sendBg({ type: "REGISTER_PENDING_DOWNLOAD_FOLDER", fileName: filename, folder });
+        await sendBg({ type: "REGISTER_PENDING_DOWNLOAD_FOLDER", fileName: overrideFilename, folder });
         const blobUrl = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = blobUrl;
-        a.download = filename;
+        a.download = overrideFilename;
         a.style.display = "none";
         document.body.appendChild(a);
         a.click();
@@ -4618,17 +4631,35 @@ ${author}: ${text}`);
         sendBg({
           type: "RECORD_MEDIA_HISTORY",
           entry: {
-            filename,
+            filename: overrideFilename,
             folder,
             platform: adapter.name,
             username: meta.username || adapter.id,
             kind: item.kind === "image" ? "photo" : "video",
             bytes: blob.size,
-            sourceUrl: item.url
+            sourceUrl: targetUrl
           }
         });
-        return { ok: true, filename, folder };
+        return { ok: true, filename: overrideFilename, folder };
       };
+      if (adapter.id === "pinterest" && item.kind === "image") {
+        const candidates = [item.url];
+        if (item.url.includes("i.pinimg.com/originals/") && /\.(jpg|jpeg)(?:[?#]|$)/i.test(item.url)) {
+          candidates.push(item.url.replace(/\.(jpg|jpeg)((?:[?#]|$))/i, ".png$2"));
+          candidates.push(item.url.replace(/\.(jpg|jpeg)((?:[?#]|$))/i, ".webp$2"));
+        }
+        if (item.thumb && !candidates.includes(item.thumb)) candidates.push(item.thumb);
+        for (const cand of candidates) {
+          try {
+            const ext = inferImageExt(cand);
+            const candName = filename.replace(/\.[a-z0-9]+$/i, `.${ext}`);
+            const resBlob = await tryBlobDownload(cand, candName);
+            if (resBlob) return resBlob;
+          } catch (err) {
+            log6.debug("Pinterest image probe failed", err);
+          }
+        }
+      }
       if (adapter.preferInPageBlobFetch || String(item.url).startsWith("blob:")) {
         try {
           const resBlob = await tryBlobDownload();
@@ -4682,6 +4713,9 @@ ${author}: ${text}`);
         }
         if (!rec) {
           rec = adapter.extractDomFallback(targetCard || document, itemId, fallbackUser);
+        } else if (targetCard?.querySelector("video") && rec.items?.[0]?.kind === "image") {
+          const domVid = adapter.extractDomFallback(targetCard, itemId, fallbackUser);
+          if (domVid?.items?.[0]?.kind === "video") rec = domVid;
         }
         if (rec?.redgifsSlug && (!rec.items || rec.items.length === 0)) {
           const rg = await sendBg({ type: "RESOLVE_REDGIFS_MP4", slug: rec.redgifsSlug });

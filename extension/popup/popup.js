@@ -1226,11 +1226,19 @@
       const items = [];
       if (Array.isArray(obj.story_pin_data?.pages) && obj.story_pin_data.pages.length > 0) {
         obj.story_pin_data.pages.forEach((page, idx) => {
+          const pageVList = page.video?.video_list;
+          if (pageVList) {
+            const mp4 = Object.values(pageVList).filter((v) => v?.url && String(v.url).includes(".mp4")).sort((a, b) => (Number(b.width) || 0) - (Number(a.width) || 0))[0];
+            if (mp4?.url) {
+              items.push({ index: idx, pk: `${id}_${idx + 1}`, kind: "video", url: mp4.url, thumb: mp4.thumbnail || "", takenAt });
+              return;
+            }
+          }
           const blocks = Array.isArray(page.blocks) ? page.blocks : [];
           for (const blk of blocks) {
             const vList = blk.video?.video_list;
             if (vList) {
-              const mp4 = Object.values(vList).find((v) => v?.url && String(v.url).includes(".mp4"));
+              const mp4 = Object.values(vList).filter((v) => v?.url && String(v.url).includes(".mp4")).sort((a, b) => (Number(b.width) || 0) - (Number(a.width) || 0))[0];
               if (mp4?.url) {
                 items.push({ index: idx, pk: `${id}_${idx + 1}`, kind: "video", url: mp4.url, thumb: mp4.thumbnail || "", takenAt });
                 return;
@@ -1302,12 +1310,15 @@
       return { kind: "feed", username: "", itemId: "" };
     },
     extractIdFromCard(card) {
+      const pageMatch = window.location.pathname.match(/^\/pin\/([A-Za-z0-9_-]+)/);
+      if (pageMatch?.[1] && card?.matches?.('[data-test-id="closeup-container"], [data-test-id="story-pin-closeup-page"], [data-test-id="closeup-body-image-container"], [data-test-id="pin-visual-wrapper"]')) {
+        return pageMatch[1];
+      }
       const idAttr = card.getAttribute?.("data-test-pin-id") || "";
       if (idAttr) return idAttr;
       const a = card.querySelector('a[href*="/pin/"]');
       const m = (a?.getAttribute("href") || "").match(/\/pin\/([A-Za-z0-9_-]+)/);
       if (m?.[1]) return m[1];
-      const pageMatch = window.location.pathname.match(/^\/pin\/([A-Za-z0-9_-]+)/);
       return pageMatch?.[1] || "";
     },
     extractUserFromCard() {

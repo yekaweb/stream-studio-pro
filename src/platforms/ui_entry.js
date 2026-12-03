@@ -223,31 +223,52 @@ if (adapter && !window.__sspPlatformUiInitialized) {
       template: prefs.filenameTemplate
     });
 
-    const tryBlobDownload = async () => {
-      const r = await fetch(item.url, { credentials: 'include' });
+    const tryBlobDownload = async (targetUrl = item.url, overrideFilename = filename) => {
+      const r = await fetch(targetUrl, { credentials: 'include' });
       if (!r.ok) return null;
+      const ct = (r.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('xml') || ct.includes('html') || ct.includes('text/plain')) return null;
       const blob = await r.blob();
       if (!blob || blob.size < 256) return null;
-      await sendBg({ type: 'REGISTER_PENDING_DOWNLOAD_FOLDER', fileName: filename, folder });
+      await sendBg({ type: 'REGISTER_PENDING_DOWNLOAD_FOLDER', fileName: overrideFilename, folder });
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = blobUrl; a.download = filename; a.style.display = 'none';
+      a.href = blobUrl; a.download = overrideFilename; a.style.display = 'none';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(blobUrl), 35000);
       sendBg({
         type: 'RECORD_MEDIA_HISTORY',
         entry: {
-          filename,
+          filename: overrideFilename,
           folder,
           platform: adapter.name,
           username: meta.username || adapter.id,
           kind: item.kind === 'image' ? 'photo' : 'video',
           bytes: blob.size,
-          sourceUrl: item.url
+          sourceUrl: targetUrl
         }
       });
-      return { ok: true, filename, folder };
+      return { ok: true, filename: overrideFilename, folder };
     };
+
+    if (adapter.id === 'pinterest' && item.kind === 'image') {
+      const candidates = [item.url];
+      if (item.url.includes('i.pinimg.com/originals/') && /\.(jpg|jpeg)(?:[?#]|$)/i.test(item.url)) {
+        candidates.push(item.url.replace(/\.(jpg|jpeg)((?:[?#]|$))/i, '.png$2'));
+        candidates.push(item.url.replace(/\.(jpg|jpeg)((?:[?#]|$))/i, '.webp$2'));
+      }
+      if (item.thumb && !candidates.includes(item.thumb)) candidates.push(item.thumb);
+      for (const cand of candidates) {
+        try {
+          const ext = inferImageExt(cand);
+          const candName = filename.replace(/\.[a-z0-9]+$/i, `.${ext}`);
+          const resBlob = await tryBlobDownload(cand, candName);
+          if (resBlob) return resBlob;
+        } catch (err) {
+          log.debug('Pinterest image probe failed', err);
+        }
+      }
+    }
 
     if (adapter.preferInPageBlobFetch || String(item.url).startsWith('blob:')) {
       try {
@@ -319,6 +340,9 @@ if (adapter && !window.__sspPlatformUiInitialized) {
       }
       if (!rec) {
         rec = adapter.extractDomFallback(targetCard || document, itemId, fallbackUser);
+      } else if (targetCard?.querySelector('video') && rec.items?.[0]?.kind === 'image') {
+        const domVid = adapter.extractDomFallback(targetCard, itemId, fallbackUser);
+        if (domVid?.items?.[0]?.kind === 'video') rec = domVid;
       }
 
       // Resolve RedGIFs HD MP4 via background Service Worker when post embeds RedGIFs

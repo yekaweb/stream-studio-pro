@@ -1680,7 +1680,15 @@ ${author}: ${text}`);
           e.preventDefault();
           onAction(card, meta.itemId, "single", bSingle);
         });
-        if (!meta.skipHoverBadge) attachResolutionHoverBadge(bSingle, card);
+        if (typeof meta.onSingleHover === "function") {
+          bSingle.addEventListener("mouseenter", () => {
+            if (!bSingle.disabled) {
+              void Promise.resolve(meta.onSingleHover(bSingle, card, meta.itemId));
+            }
+          });
+        } else if (!meta.skipHoverBadge) {
+          attachResolutionHoverBadge(bSingle, card);
+        }
         bar.appendChild(bSingle);
         if (meta.secondaryLabel) {
           const bSec = document.createElement("button");
@@ -2910,8 +2918,10 @@ ${author}: ${text}`);
         }
       }
       if (items.length === 0 && obj.images) {
-        const exactOrig = obj.images.orig?.url || "";
-        const bestUrl = exactOrig || obj.images["1200x"]?.url || obj.images["736x"]?.url || obj.images["564x"]?.url || obj.images["474x"]?.url || obj.images["236x"]?.url;
+        const exactOrigObj = obj.images.orig || null;
+        const bestObj = exactOrigObj || obj.images["1200x"] || obj.images["736x"] || obj.images["564x"] || obj.images["474x"] || obj.images["236x"] || null;
+        const exactOrig = exactOrigObj?.url || "";
+        const bestUrl = exactOrig || bestObj?.url || "";
         const thumbUrl = obj.images["474x"]?.url || obj.images["236x"]?.url || obj.images["736x"]?.url || bestUrl;
         if (bestUrl) {
           items.push({
@@ -2920,6 +2930,8 @@ ${author}: ${text}`);
             kind: "image",
             url: exactOrig || upgradePinImage(bestUrl),
             thumb: thumbUrl,
+            width: Number(bestObj?.width) || 0,
+            height: Number(bestObj?.height) || 0,
             isExactOriginal: Boolean(exactOrig),
             takenAt
           });
@@ -4222,7 +4234,40 @@ ${author}: ${text}`);
   var log6 = createLogger("platform-ui");
   var adapter = resolveAdapterForHost(window.location.hostname);
   if (adapter && !window.__sspPlatformUiInitialized) {
-    let sendBg = function(msg) {
+    let resolveItemCached = function(itemId) {
+      if (!itemId) return requestMain("PL_CMD_RESOLVE_ITEM", { itemId: "" });
+      if (inflightResolveById.has(itemId)) return inflightResolveById.get(itemId);
+      const p = requestMain("PL_CMD_RESOLVE_ITEM", { itemId }).finally(() => {
+        inflightResolveById.delete(itemId);
+      });
+      inflightResolveById.set(itemId, p);
+      return p;
+    }, probeImageDimensions = function(url, timeoutMs = 4500) {
+      return new Promise((resolve) => {
+        if (!url) {
+          resolve(null);
+          return;
+        }
+        const probe = new Image();
+        const timer = setTimeout(() => {
+          probe.src = "";
+          resolve(null);
+        }, timeoutMs);
+        probe.onload = () => {
+          clearTimeout(timer);
+          if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+            resolve({ width: probe.naturalWidth, height: probe.naturalHeight });
+          } else {
+            resolve(null);
+          }
+        };
+        probe.onerror = () => {
+          clearTimeout(timer);
+          resolve(null);
+        };
+        probe.src = url;
+      });
+    }, sendBg = function(msg) {
       return new Promise((resolve) => {
         try {
           chrome.runtime.sendMessage(msg, (resp) => {
@@ -4308,6 +4353,7 @@ ${author}: ${text}`);
                 singleLabel: "Original HD",
                 singleTitle: "Fetch & download full-size original from Pinterest",
                 skipHoverBadge: true,
+                onSingleHover: resolveOriginalHoverBadge,
                 secondaryLabel: "Thumb",
                 secondaryMode: "thumb",
                 secondaryTitle: "Download visible thumbnail"
@@ -4436,6 +4482,58 @@ ${author}: ${text}`);
     let lastFloatingSignature = "";
     let reqSeq = 1;
     const pendingResolvers = /* @__PURE__ */ new Map();
+    const origMetaCache = /* @__PURE__ */ new Map();
+    const inflightResolveById = /* @__PURE__ */ new Map();
+    async function resolveOriginalHoverBadge(btn, card, itemId) {
+      if (!btn || btn.disabled) return;
+      const key = itemId || card?.querySelector('img[src*="i.pinimg.com"]')?.src || "";
+      if (!key) return;
+      const cached = origMetaCache.get(key);
+      if (cached) {
+        btn.dataset.resBadge = cached.badge;
+        btn.title = cached.title;
+        return;
+      }
+      if (btn.dataset.resLoading === key) return;
+      btn.dataset.resLoading = key;
+      btn.dataset.resBadge = "Loading...";
+      try {
+        const res = await resolveItemCached(itemId);
+        const item = res?.ok ? res.data?.items?.[0] : null;
+        let w = Number(item?.width) || 0;
+        let h = Number(item?.height) || 0;
+        let origUrl = item?.url || "";
+        if ((!w || !h) && !origUrl) {
+          const fb = adapter.extractDomFallback(card || document, itemId, "pinterest");
+          origUrl = fb?.items?.[0]?.url || "";
+        }
+        if ((!w || !h) && origUrl && item?.kind !== "video") {
+          const dims = await probeImageDimensions(origUrl);
+          if (dims) {
+            w = dims.width;
+            h = dims.height;
+          }
+        }
+        if (w > 0 && h > 0) {
+          const info = {
+            badge: `${Math.max(w, h)}px`,
+            title: `Ready: ${w}x${h} Original`
+          };
+          origMetaCache.set(key, info);
+          if (!btn.disabled && document.contains(btn)) {
+            btn.dataset.resBadge = info.badge;
+            btn.title = info.title;
+          }
+        } else if (!btn.disabled && document.contains(btn)) {
+          delete btn.dataset.resBadge;
+        }
+      } catch (err) {
+        log6.debug("Original hover resolve skipped", err);
+        if (!btn.disabled && document.contains(btn)) delete btn.dataset.resBadge;
+      } finally {
+        if (btn.dataset.resLoading === key) delete btn.dataset.resLoading;
+      }
+    }
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local" || !changes.userSettings?.newValue) return;
       syncRuntimePrefs(changes.userSettings.newValue, prefs);
@@ -4554,7 +4652,7 @@ ${author}: ${text}`);
         }
         let rec = null;
         if (adapter.apiPatterns?.length > 0 || typeof adapter.resolveOnDemand === "function") {
-          const res = await requestMain("PL_CMD_RESOLVE_ITEM", { itemId });
+          const res = await resolveItemCached(itemId);
           if (res?.ok && res.data) rec = res.data;
         }
         if (!rec) {

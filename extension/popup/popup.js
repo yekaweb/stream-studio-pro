@@ -1251,8 +1251,10 @@
         }
       }
       if (items.length === 0 && obj.images) {
-        const exactOrig = obj.images.orig?.url || "";
-        const bestUrl = exactOrig || obj.images["1200x"]?.url || obj.images["736x"]?.url || obj.images["564x"]?.url || obj.images["474x"]?.url || obj.images["236x"]?.url;
+        const exactOrigObj = obj.images.orig || null;
+        const bestObj = exactOrigObj || obj.images["1200x"] || obj.images["736x"] || obj.images["564x"] || obj.images["474x"] || obj.images["236x"] || null;
+        const exactOrig = exactOrigObj?.url || "";
+        const bestUrl = exactOrig || bestObj?.url || "";
         const thumbUrl = obj.images["474x"]?.url || obj.images["236x"]?.url || obj.images["736x"]?.url || bestUrl;
         if (bestUrl) {
           items.push({
@@ -1261,6 +1263,8 @@
             kind: "image",
             url: exactOrig || upgradePinImage(bestUrl),
             thumb: thumbUrl,
+            width: Number(bestObj?.width) || 0,
+            height: Number(bestObj?.height) || 0,
             isExactOriginal: Boolean(exactOrig),
             takenAt
           });

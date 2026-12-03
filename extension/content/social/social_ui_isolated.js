@@ -1680,7 +1680,15 @@ ${author}: ${text}`);
           e.preventDefault();
           onAction(card, meta.itemId, "single", bSingle);
         });
-        if (!meta.skipHoverBadge) attachResolutionHoverBadge(bSingle, card);
+        if (typeof meta.onSingleHover === "function") {
+          bSingle.addEventListener("mouseenter", () => {
+            if (!bSingle.disabled) {
+              void Promise.resolve(meta.onSingleHover(bSingle, card, meta.itemId));
+            }
+          });
+        } else if (!meta.skipHoverBadge) {
+          attachResolutionHoverBadge(bSingle, card);
+        }
         bar.appendChild(bSingle);
         if (meta.secondaryLabel) {
           const bSec = document.createElement("button");

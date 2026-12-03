@@ -43,6 +43,88 @@ if (adapter && !window.__sspPlatformUiInitialized) {
   let lastFloatingSignature = '';
   let reqSeq = 1;
   const pendingResolvers = new Map();
+  const origMetaCache = new Map();
+  const inflightResolveById = new Map();
+
+  function resolveItemCached(itemId) {
+    if (!itemId) return requestMain('PL_CMD_RESOLVE_ITEM', { itemId: '' });
+    if (inflightResolveById.has(itemId)) return inflightResolveById.get(itemId);
+    const p = requestMain('PL_CMD_RESOLVE_ITEM', { itemId }).finally(() => {
+      inflightResolveById.delete(itemId);
+    });
+    inflightResolveById.set(itemId, p);
+    return p;
+  }
+
+  function probeImageDimensions(url, timeoutMs = 4500) {
+    return new Promise((resolve) => {
+      if (!url) { resolve(null); return; }
+      const probe = new Image();
+      const timer = setTimeout(() => { probe.src = ''; resolve(null); }, timeoutMs);
+      probe.onload = () => {
+        clearTimeout(timer);
+        if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+          resolve({ width: probe.naturalWidth, height: probe.naturalHeight });
+        } else {
+          resolve(null);
+        }
+      };
+      probe.onerror = () => { clearTimeout(timer); resolve(null); };
+      probe.src = url;
+    });
+  }
+
+  async function resolveOriginalHoverBadge(btn, card, itemId) {
+    if (!btn || btn.disabled) return;
+    const key = itemId || card?.querySelector('img[src*="i.pinimg.com"]')?.src || '';
+    if (!key) return;
+    const cached = origMetaCache.get(key);
+    if (cached) {
+      btn.dataset.resBadge = cached.badge;
+      btn.title = cached.title;
+      return;
+    }
+
+    if (btn.dataset.resLoading === key) return;
+    btn.dataset.resLoading = key;
+    btn.dataset.resBadge = 'Loading...';
+
+    try {
+      const res = await resolveItemCached(itemId);
+      const item = res?.ok ? res.data?.items?.[0] : null;
+      let w = Number(item?.width) || 0;
+      let h = Number(item?.height) || 0;
+      let origUrl = item?.url || '';
+
+      if ((!w || !h) && !origUrl) {
+        const fb = adapter.extractDomFallback(card || document, itemId, 'pinterest');
+        origUrl = fb?.items?.[0]?.url || '';
+      }
+      if ((!w || !h) && origUrl && item?.kind !== 'video') {
+        const dims = await probeImageDimensions(origUrl);
+        if (dims) { w = dims.width; h = dims.height; }
+      }
+
+      if (w > 0 && h > 0) {
+        const info = {
+          badge: `${Math.max(w, h)}px`,
+          title: `Ready: ${w}x${h} Original`
+        };
+        origMetaCache.set(key, info);
+        if (!btn.disabled && document.contains(btn)) {
+          btn.dataset.resBadge = info.badge;
+          btn.title = info.title;
+        }
+      } else if (!btn.disabled && document.contains(btn)) {
+        delete btn.dataset.resBadge;
+      }
+    } catch (err) {
+      log.debug('Original hover resolve skipped', err);
+      if (!btn.disabled && document.contains(btn)) delete btn.dataset.resBadge;
+    } finally {
+      if (btn.dataset.resLoading === key) delete btn.dataset.resLoading;
+    }
+  }
 
   function sendBg(msg) {
     return new Promise((resolve) => {
@@ -232,7 +314,7 @@ if (adapter && !window.__sspPlatformUiInitialized) {
 
       let rec = null;
       if (adapter.apiPatterns?.length > 0 || typeof adapter.resolveOnDemand === 'function') {
-        const res = await requestMain('PL_CMD_RESOLVE_ITEM', { itemId });
+        const res = await resolveItemCached(itemId);
         if (res?.ok && res.data) rec = res.data;
       }
       if (!rec) {
@@ -338,6 +420,7 @@ if (adapter && !window.__sspPlatformUiInitialized) {
               singleLabel: 'Original HD',
               singleTitle: 'Fetch & download full-size original from Pinterest',
               skipHoverBadge: true,
+              onSingleHover: resolveOriginalHoverBadge,
               secondaryLabel: 'Thumb',
               secondaryMode: 'thumb',
               secondaryTitle: 'Download visible thumbnail'

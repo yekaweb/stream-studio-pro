@@ -117,9 +117,13 @@ if (adapter && !window.__sspPlatformMainInitialized) {
       const itemId = payload.itemId || '';
       scanSsrScripts();
       let rec = itemId ? recordsById.get(itemId) : null;
-      if (!rec && itemId && typeof adapter.resolveOnDemand === 'function') {
-        rec = await adapter.resolveOnDemand(itemId);
-        if (rec?.id) recordsById.set(rec.id, rec);
+      const needsUpgrade = rec && rec.items?.[0]?.kind === 'image' && rec.items[0].isExactOriginal === false;
+      if ((!rec || needsUpgrade) && itemId && typeof adapter.resolveOnDemand === 'function') {
+        const fresh = await adapter.resolveOnDemand(itemId);
+        if (fresh?.id) {
+          rec = fresh;
+          recordsById.set(fresh.id, fresh);
+        }
       }
       if (!rec && !itemId && recordsById.size > 0) {
         const all = Array.from(recordsById.values());

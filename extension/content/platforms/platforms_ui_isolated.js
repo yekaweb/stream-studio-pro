@@ -1665,7 +1665,7 @@ ${author}: ${text}`);
     function showForCard(card, meta) {
       clearTimeout(hideTimer);
       const bar = ensureOverlay();
-      const sameCard = activeCard === card && activeMeta?.itemId === meta.itemId && Boolean(activeMeta?.isMulti) === Boolean(meta.isMulti);
+      const sameCard = activeCard === card && activeMeta?.itemId === meta.itemId && Boolean(activeMeta?.isMulti) === Boolean(meta.isMulti) && (activeMeta?.secondaryLabel || "") === (meta.secondaryLabel || "");
       activeCard = card;
       activeMeta = meta;
       if (!sameCard) {
@@ -1674,13 +1674,28 @@ ${author}: ${text}`);
         bSingle.type = "button";
         bSingle.className = "dig-pill-btn";
         bSingle.innerHTML = `${downloadSvg}<span>${meta.singleLabel || "Save HD"}</span>`;
+        if (meta.singleTitle) bSingle.title = meta.singleTitle;
         bSingle.addEventListener("click", (e) => {
           e.stopPropagation();
           e.preventDefault();
           onAction(card, meta.itemId, "single", bSingle);
         });
-        attachResolutionHoverBadge(bSingle, card);
+        if (!meta.skipHoverBadge) attachResolutionHoverBadge(bSingle, card);
         bar.appendChild(bSingle);
+        if (meta.secondaryLabel) {
+          const bSec = document.createElement("button");
+          bSec.type = "button";
+          bSec.className = "dig-pill-btn dig-pill-carousel";
+          bSec.innerHTML = `${downloadSvg}<span>${meta.secondaryLabel}</span>`;
+          if (meta.secondaryTitle) bSec.title = meta.secondaryTitle;
+          bSec.addEventListener("click", (e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            onAction(card, meta.itemId, meta.secondaryMode || "thumb", bSec);
+          });
+          attachResolutionHoverBadge(bSec, card);
+          bar.appendChild(bSec);
+        }
         if (meta.isMulti) {
           const bAll = document.createElement("button");
           bAll.type = "button";
@@ -2848,10 +2863,11 @@ ${author}: ${text}`);
   };
 
   // src/platforms/adapters/pinterest.js
+  var log5 = createLogger("pinterest");
   function upgradePinImage(url) {
     if (!url || !url.startsWith("http")) return "";
     if (url.includes("i.pinimg.com/")) {
-      return url.replace(/i\.pinimg\.com\/\d+x\//, "i.pinimg.com/originals/");
+      return url.replace(/i\.pinimg\.com\/(?:\d+x(?:_[A-Za-z0-9]+)?|\d+x\d+(?:_[A-Za-z0-9]+)?)\//, "i.pinimg.com/originals/");
     }
     return url;
   }
@@ -2894,9 +2910,19 @@ ${author}: ${text}`);
         }
       }
       if (items.length === 0 && obj.images) {
-        const origUrl = obj.images.orig?.url || obj.images["736x"]?.url || obj.images["564x"]?.url;
-        if (origUrl) {
-          items.push({ index: 0, pk: id, kind: "image", url: upgradePinImage(origUrl), thumb: origUrl, takenAt });
+        const exactOrig = obj.images.orig?.url || "";
+        const bestUrl = exactOrig || obj.images["1200x"]?.url || obj.images["736x"]?.url || obj.images["564x"]?.url || obj.images["474x"]?.url || obj.images["236x"]?.url;
+        const thumbUrl = obj.images["474x"]?.url || obj.images["236x"]?.url || obj.images["736x"]?.url || bestUrl;
+        if (bestUrl) {
+          items.push({
+            index: 0,
+            pk: id,
+            kind: "image",
+            url: exactOrig || upgradePinImage(bestUrl),
+            thumb: thumbUrl,
+            isExactOriginal: Boolean(exactOrig),
+            takenAt
+          });
         }
       }
       if (items.length > 0) {
@@ -2949,8 +2975,58 @@ ${author}: ${text}`);
         username,
         postType: "post",
         takenAt: 0,
-        items: [{ index: 0, pk: itemId || String(Date.now()), kind: "image", url: orig, thumb: img.src, takenAt: 0 }]
+        items: [{ index: 0, pk: itemId || String(Date.now()), kind: "image", url: orig, thumb: img.src, isExactOriginal: img.src.includes("/originals/"), takenAt: 0 }]
       };
+    },
+    async resolveOnDemand(itemId) {
+      const pinId = String(itemId || "").trim();
+      if (!/^\d{8,}$/.test(pinId)) return null;
+      try {
+        const dataParam = JSON.stringify({ options: { id: pinId, field_set_key: "detailed" }, context: {} });
+        const apiUrl = `https://www.pinterest.com/resource/PinResource/get/?source_url=${encodeURIComponent(`/pin/${pinId}/`)}&data=${encodeURIComponent(dataParam)}`;
+        const res = await fetch(apiUrl, {
+          credentials: "include",
+          headers: { "X-Requested-With": "XMLHttpRequest", "X-Pinterest-AppState": "active" }
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const records = extractPinterestRecordsFromJson(json);
+          const match = records.find((r) => r.id === pinId) || records[0];
+          if (match?.items?.length) return match;
+        }
+      } catch (err) {
+        log5.debug("PinResource fetch fallback", err);
+      }
+      try {
+        const res = await fetch(`https://www.pinterest.com/pin/${pinId}/`, { credentials: "include" });
+        if (!res.ok) return null;
+        const html = await res.text();
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        for (const sc of doc.querySelectorAll('script[type="application/json"], script#__PWS_DATA__')) {
+          const txt = sc.textContent?.trim();
+          if (!txt || !txt.includes("i.pinimg.com")) continue;
+          try {
+            const records = extractPinterestRecordsFromJson(JSON.parse(txt));
+            const match = records.find((r) => r.id === pinId) || records[0];
+            if (match?.items?.length) return match;
+          } catch (err) {
+            log5.debug("Pin HTML JSON parse skipped", err);
+          }
+        }
+        const origMatch = html.match(/https:\/\/i\.pinimg\.com\/originals\/[^"'\s\\<>]+/);
+        if (origMatch) {
+          return {
+            id: pinId,
+            username: "pinterest",
+            postType: "post",
+            takenAt: 0,
+            items: [{ index: 0, pk: pinId, kind: "image", url: origMatch[0], thumb: origMatch[0], isExactOriginal: true, takenAt: 0 }]
+          };
+        }
+      } catch (err) {
+        log5.debug("Pin HTML fallback failed", err);
+      }
+      return null;
     }
   };
 
@@ -4143,7 +4219,7 @@ ${author}: ${text}`);
   }
 
   // src/platforms/ui_entry.js
-  var log5 = createLogger("platform-ui");
+  var log6 = createLogger("platform-ui");
   var adapter = resolveAdapterForHost(window.location.hostname);
   if (adapter && !window.__sspPlatformUiInitialized) {
     let sendBg = function(msg) {
@@ -4157,7 +4233,7 @@ ${author}: ${text}`);
             resolve(resp);
           });
         } catch (err) {
-          log5.debug("sendBg skipped", err);
+          log6.debug("sendBg skipped", err);
           resolve(null);
         }
       });
@@ -4191,6 +4267,11 @@ ${author}: ${text}`);
         username,
         subfolderByUser: prefs.subfolderByUser
       });
+    }, inferImageExt = function(url) {
+      const m = String(url || "").match(/\.(png|webp|gif|jpeg|jpg)(?:[?#]|$)/i);
+      if (!m) return "jpg";
+      const raw = m[1].toLowerCase();
+      return raw === "jpeg" ? "jpg" : raw;
     }, findBestVisibleCard = function() {
       if (!adapter.cardSelector) return null;
       const cards = Array.from(document.querySelectorAll(adapter.cardSelector));
@@ -4216,6 +4297,23 @@ ${author}: ${text}`);
         getCardMeta: (card) => {
           if (!card.querySelector("video, img, shreddit-player, shreddit-player-2, gallery-carousel")) return null;
           const itemId = adapter.extractIdFromCard(card);
+          if (adapter.id === "pinterest") {
+            const pinImg = card.querySelector('img[src*="i.pinimg.com"]');
+            const hasVideo = Boolean(card.querySelector("video"));
+            const isThumbFeed = Boolean(!hasVideo && pinImg?.src && !pinImg.src.includes("/originals/"));
+            if (isThumbFeed) {
+              return {
+                itemId,
+                isMulti: false,
+                singleLabel: "Original HD",
+                singleTitle: "Fetch & download full-size original from Pinterest",
+                skipHoverBadge: true,
+                secondaryLabel: "Thumb",
+                secondaryMode: "thumb",
+                secondaryTitle: "Download visible thumbnail"
+              };
+            }
+          }
           const mediaCount = card.querySelectorAll('img[src*="pbs.twimg.com/media"], img[src*="i.redd.it"], img[src*="preview.redd.it"], gallery-carousel li, ytd-backstage-image-renderer').length;
           return {
             itemId,
@@ -4376,7 +4474,7 @@ ${author}: ${text}`);
         mediaKind: item.kind || "video",
         postedAt: item.takenAt || meta.postedAt || 0,
         code: meta.code || item.pk || "",
-        ext: item.kind === "video" ? "mp4" : "jpg",
+        ext: item.kind === "video" ? "mp4" : inferImageExt(item.url),
         template: prefs.filenameTemplate
       });
       const tryBlobDownload = async () => {
@@ -4413,7 +4511,7 @@ ${author}: ${text}`);
           const resBlob = await tryBlobDownload();
           if (resBlob) return resBlob;
         } catch (err) {
-          log5.debug("In-page blob download fell back to downloads API", err);
+          log6.debug("In-page blob download fell back to downloads API", err);
         }
       }
       const res = await sendBg({ type: "DOWNLOAD_MEDIA_DIRECT", url: item.url, folder, filename });
@@ -4422,7 +4520,7 @@ ${author}: ${text}`);
         const resBlob = await tryBlobDownload();
         if (resBlob) return resBlob;
       } catch (err) {
-        log5.warn("Fallback blob fetch failed", err);
+        log6.warn("Fallback blob fetch failed", err);
       }
       return { ok: false, error: res?.error || "Download failed", filename, folder };
     }
@@ -4437,6 +4535,23 @@ ${author}: ${text}`);
         btnEl.innerText = "Loading...";
       }
       try {
+        if (actionMode === "thumb" && targetCard) {
+          const thumbImg = targetCard.querySelector('img[src*="i.pinimg.com"], img[src]');
+          if (!thumbImg?.src) {
+            showToast("No visible thumbnail found on this card.", "warn");
+            return;
+          }
+          const dl2 = await downloadPlatformItem(
+            { index: 0, pk: itemId || String(Date.now()), kind: "image", url: thumbImg.src, thumb: thumbImg.src, takenAt: 0 },
+            { username: fallbackUser, typeTag: "thumb", code: itemId || "", postedAt: 0, totalCount: 1 }
+          );
+          if (dl2.ok) {
+            showToast(`Saved thumbnail ${dl2.filename}`, "success", "Show File", () => sendBg({ type: "SHOW_LAST_DOWNLOAD_BY_NAME", fileName: dl2.filename }));
+          } else {
+            showToast(`Thumbnail save failed: ${dl2.error || ""}`, "warn");
+          }
+          return;
+        }
         let rec = null;
         if (adapter.apiPatterns?.length > 0 || typeof adapter.resolveOnDemand === "function") {
           const res = await requestMain("PL_CMD_RESOLVE_ITEM", { itemId });

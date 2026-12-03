@@ -723,10 +723,11 @@
   };
 
   // src/platforms/adapters/pinterest.js
+  var log2 = createLogger("pinterest");
   function upgradePinImage(url) {
     if (!url || !url.startsWith("http")) return "";
     if (url.includes("i.pinimg.com/")) {
-      return url.replace(/i\.pinimg\.com\/\d+x\//, "i.pinimg.com/originals/");
+      return url.replace(/i\.pinimg\.com\/(?:\d+x(?:_[A-Za-z0-9]+)?|\d+x\d+(?:_[A-Za-z0-9]+)?)\//, "i.pinimg.com/originals/");
     }
     return url;
   }
@@ -769,9 +770,19 @@
         }
       }
       if (items.length === 0 && obj.images) {
-        const origUrl = obj.images.orig?.url || obj.images["736x"]?.url || obj.images["564x"]?.url;
-        if (origUrl) {
-          items.push({ index: 0, pk: id, kind: "image", url: upgradePinImage(origUrl), thumb: origUrl, takenAt });
+        const exactOrig = obj.images.orig?.url || "";
+        const bestUrl = exactOrig || obj.images["1200x"]?.url || obj.images["736x"]?.url || obj.images["564x"]?.url || obj.images["474x"]?.url || obj.images["236x"]?.url;
+        const thumbUrl = obj.images["474x"]?.url || obj.images["236x"]?.url || obj.images["736x"]?.url || bestUrl;
+        if (bestUrl) {
+          items.push({
+            index: 0,
+            pk: id,
+            kind: "image",
+            url: exactOrig || upgradePinImage(bestUrl),
+            thumb: thumbUrl,
+            isExactOriginal: Boolean(exactOrig),
+            takenAt
+          });
         }
       }
       if (items.length > 0) {
@@ -824,8 +835,58 @@
         username,
         postType: "post",
         takenAt: 0,
-        items: [{ index: 0, pk: itemId || String(Date.now()), kind: "image", url: orig, thumb: img.src, takenAt: 0 }]
+        items: [{ index: 0, pk: itemId || String(Date.now()), kind: "image", url: orig, thumb: img.src, isExactOriginal: img.src.includes("/originals/"), takenAt: 0 }]
       };
+    },
+    async resolveOnDemand(itemId) {
+      const pinId = String(itemId || "").trim();
+      if (!/^\d{8,}$/.test(pinId)) return null;
+      try {
+        const dataParam = JSON.stringify({ options: { id: pinId, field_set_key: "detailed" }, context: {} });
+        const apiUrl = `https://www.pinterest.com/resource/PinResource/get/?source_url=${encodeURIComponent(`/pin/${pinId}/`)}&data=${encodeURIComponent(dataParam)}`;
+        const res = await fetch(apiUrl, {
+          credentials: "include",
+          headers: { "X-Requested-With": "XMLHttpRequest", "X-Pinterest-AppState": "active" }
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const records = extractPinterestRecordsFromJson(json);
+          const match = records.find((r) => r.id === pinId) || records[0];
+          if (match?.items?.length) return match;
+        }
+      } catch (err) {
+        log2.debug("PinResource fetch fallback", err);
+      }
+      try {
+        const res = await fetch(`https://www.pinterest.com/pin/${pinId}/`, { credentials: "include" });
+        if (!res.ok) return null;
+        const html = await res.text();
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        for (const sc of doc.querySelectorAll('script[type="application/json"], script#__PWS_DATA__')) {
+          const txt = sc.textContent?.trim();
+          if (!txt || !txt.includes("i.pinimg.com")) continue;
+          try {
+            const records = extractPinterestRecordsFromJson(JSON.parse(txt));
+            const match = records.find((r) => r.id === pinId) || records[0];
+            if (match?.items?.length) return match;
+          } catch (err) {
+            log2.debug("Pin HTML JSON parse skipped", err);
+          }
+        }
+        const origMatch = html.match(/https:\/\/i\.pinimg\.com\/originals\/[^"'\s\\<>]+/);
+        if (origMatch) {
+          return {
+            id: pinId,
+            username: "pinterest",
+            postType: "post",
+            takenAt: 0,
+            items: [{ index: 0, pk: pinId, kind: "image", url: origMatch[0], thumb: origMatch[0], isExactOriginal: true, takenAt: 0 }]
+          };
+        }
+      } catch (err) {
+        log2.debug("Pin HTML fallback failed", err);
+      }
+      return null;
     }
   };
 
@@ -2018,7 +2079,7 @@
   }
 
   // src/platforms/main_entry.js
-  var log2 = createLogger("platform-main");
+  var log3 = createLogger("platform-main");
   var adapter = resolveAdapterForHost(window.location.hostname);
   if (adapter && !window.__sspPlatformMainInitialized) {
     let scheduleNotify = function() {
@@ -2040,7 +2101,7 @@
         }
         scheduleNotify();
       } catch (err) {
-        log2.debug(`JSON extract notice on ${adapter.id}`, err);
+        log3.debug(`JSON extract notice on ${adapter.id}`, err);
       }
     }, tryParseText = function(text) {
       if (!text || text.length < 40) return;
@@ -2050,7 +2111,7 @@
       try {
         ingestJson(JSON.parse(cleaned));
       } catch (err) {
-        log2.debug(`JSON parse skipped on ${adapter.id}`, err);
+        log3.debug(`JSON parse skipped on ${adapter.id}`, err);
       }
     }, scanSsrScripts = function() {
       if (typeof adapter.scanPageGlobals === "function") {
@@ -2078,16 +2139,16 @@
             if (adapter.apiPatterns.some((p) => reqUrl.includes(p))) {
               const ct = (response.headers?.get("content-type") || "").toLowerCase();
               if (response.ok && response.body && !response.bodyUsed && ct.includes("json")) {
-                response.clone().text().then(tryParseText).catch((err) => log2.debug("fetch clone skipped", err));
+                response.clone().text().then(tryParseText).catch((err) => log3.debug("fetch clone skipped", err));
               }
             }
           } catch (err) {
-            log2.debug("fetch tap inspect skipped", err);
+            log3.debug("fetch tap inspect skipped", err);
           }
           return response;
         };
       } catch (err) {
-        log2.warn(`fetch tap unavailable on ${adapter.id}`, err);
+        log3.warn(`fetch tap unavailable on ${adapter.id}`, err);
       }
       try {
         const origOpen = XMLHttpRequest.prototype.open;
@@ -2106,7 +2167,7 @@
           return origSend.apply(this, args);
         };
       } catch (err) {
-        log2.warn(`XHR tap unavailable on ${adapter.id}`, err);
+        log3.warn(`XHR tap unavailable on ${adapter.id}`, err);
       }
     }
     if (document.readyState === "loading") {
@@ -2122,9 +2183,13 @@
         const itemId = payload.itemId || "";
         scanSsrScripts();
         let rec = itemId ? recordsById.get(itemId) : null;
-        if (!rec && itemId && typeof adapter.resolveOnDemand === "function") {
-          rec = await adapter.resolveOnDemand(itemId);
-          if (rec?.id) recordsById.set(rec.id, rec);
+        const needsUpgrade = rec && rec.items?.[0]?.kind === "image" && rec.items[0].isExactOriginal === false;
+        if ((!rec || needsUpgrade) && itemId && typeof adapter.resolveOnDemand === "function") {
+          const fresh = await adapter.resolveOnDemand(itemId);
+          if (fresh?.id) {
+            rec = fresh;
+            recordsById.set(fresh.id, fresh);
+          }
         }
         if (!rec && !itemId && recordsById.size > 0) {
           const all = Array.from(recordsById.values());

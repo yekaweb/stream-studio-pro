@@ -169,14 +169,28 @@ test('extractRedditRecordsFromJson parses galleries and v.redd.it videos', () =>
   assert.equal(rgRecs[0].username, 'nude_eva');
 });
 
-test('extractPinterestRecordsFromJson upgrades image pins to originals', () => {
-  const recs = extractPinterestRecordsFromJson({
+test('extractPinterestRecordsFromJson upgrades image pins to originals and tracks exact vs search thumb', () => {
+  const searchRecs = extractPinterestRecordsFromJson({
     id: '987654321012',
     pinner: { username: 'design_vault' },
-    images: { '736x': { url: 'https://i.pinimg.com/736x/aa/bb/cc.jpg' } }
+    images: { '236x': { url: 'https://i.pinimg.com/236x/aa/bb/cc.jpg' } }
   });
-  assert.equal(recs.length, 1);
-  assert.equal(recs[0].items[0].url, 'https://i.pinimg.com/originals/aa/bb/cc.jpg');
+  assert.equal(searchRecs.length, 1);
+  assert.equal(searchRecs[0].items[0].url, 'https://i.pinimg.com/originals/aa/bb/cc.jpg');
+  assert.equal(searchRecs[0].items[0].thumb, 'https://i.pinimg.com/236x/aa/bb/cc.jpg');
+  assert.equal(searchRecs[0].items[0].isExactOriginal, false);
+
+  const exactRecs = extractPinterestRecordsFromJson({
+    id: '987654321013',
+    pinner: { username: 'design_vault' },
+    images: {
+      '474x': { url: 'https://i.pinimg.com/474x/aa/bb/dd.jpg' },
+      orig: { url: 'https://i.pinimg.com/originals/aa/bb/dd.png' }
+    }
+  });
+  assert.equal(exactRecs.length, 1);
+  assert.equal(exactRecs[0].items[0].url, 'https://i.pinimg.com/originals/aa/bb/dd.png');
+  assert.equal(exactRecs[0].items[0].isExactOriginal, true);
 });
 
 test('extractAparatRecordsFromJson selects highest quality MP4 stream', () => {

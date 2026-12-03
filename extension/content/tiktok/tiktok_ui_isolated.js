@@ -1665,7 +1665,7 @@ ${author}: ${text}`);
     function showForCard(card, meta) {
       clearTimeout(hideTimer);
       const bar = ensureOverlay();
-      const sameCard = activeCard === card && activeMeta?.itemId === meta.itemId && Boolean(activeMeta?.isMulti) === Boolean(meta.isMulti);
+      const sameCard = activeCard === card && activeMeta?.itemId === meta.itemId && Boolean(activeMeta?.isMulti) === Boolean(meta.isMulti) && (activeMeta?.secondaryLabel || "") === (meta.secondaryLabel || "");
       activeCard = card;
       activeMeta = meta;
       if (!sameCard) {
@@ -1674,13 +1674,28 @@ ${author}: ${text}`);
         bSingle.type = "button";
         bSingle.className = "dig-pill-btn";
         bSingle.innerHTML = `${downloadSvg}<span>${meta.singleLabel || "Save HD"}</span>`;
+        if (meta.singleTitle) bSingle.title = meta.singleTitle;
         bSingle.addEventListener("click", (e) => {
           e.stopPropagation();
           e.preventDefault();
           onAction(card, meta.itemId, "single", bSingle);
         });
-        attachResolutionHoverBadge(bSingle, card);
+        if (!meta.skipHoverBadge) attachResolutionHoverBadge(bSingle, card);
         bar.appendChild(bSingle);
+        if (meta.secondaryLabel) {
+          const bSec = document.createElement("button");
+          bSec.type = "button";
+          bSec.className = "dig-pill-btn dig-pill-carousel";
+          bSec.innerHTML = `${downloadSvg}<span>${meta.secondaryLabel}</span>`;
+          if (meta.secondaryTitle) bSec.title = meta.secondaryTitle;
+          bSec.addEventListener("click", (e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            onAction(card, meta.itemId, meta.secondaryMode || "thumb", bSec);
+          });
+          attachResolutionHoverBadge(bSec, card);
+          bar.appendChild(bSec);
+        }
         if (meta.isMulti) {
           const bAll = document.createElement("button");
           bAll.type = "button";

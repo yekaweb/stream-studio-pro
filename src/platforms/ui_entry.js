@@ -119,6 +119,13 @@ if (adapter && !window.__sspPlatformUiInitialized) {
     });
   }
 
+  function inferImageExt(url) {
+    const m = String(url || '').match(/\.(png|webp|gif|jpeg|jpg)(?:[?#]|$)/i);
+    if (!m) return 'jpg';
+    const raw = m[1].toLowerCase();
+    return raw === 'jpeg' ? 'jpg' : raw;
+  }
+
   async function downloadPlatformItem(item, meta) {
     const folder = buildTargetFolder(meta.username);
     const filename = buildDescriptiveFilename({
@@ -130,7 +137,7 @@ if (adapter && !window.__sspPlatformUiInitialized) {
       mediaKind: item.kind || 'video',
       postedAt: item.takenAt || meta.postedAt || 0,
       code: meta.code || item.pk || '',
-      ext: item.kind === 'video' ? 'mp4' : 'jpg',
+      ext: item.kind === 'video' ? 'mp4' : inferImageExt(item.url),
       template: prefs.filenameTemplate
     });
 
@@ -205,6 +212,24 @@ if (adapter && !window.__sspPlatformUiInitialized) {
     if (btnEl) { btnEl.disabled = true; btnEl.innerText = 'Loading...'; }
 
     try {
+      if (actionMode === 'thumb' && targetCard) {
+        const thumbImg = targetCard.querySelector('img[src*="i.pinimg.com"], img[src]');
+        if (!thumbImg?.src) {
+          showToast('No visible thumbnail found on this card.', 'warn');
+          return;
+        }
+        const dl = await downloadPlatformItem(
+          { index: 0, pk: itemId || String(Date.now()), kind: 'image', url: thumbImg.src, thumb: thumbImg.src, takenAt: 0 },
+          { username: fallbackUser, typeTag: 'thumb', code: itemId || '', postedAt: 0, totalCount: 1 }
+        );
+        if (dl.ok) {
+          showToast(`Saved thumbnail ${dl.filename}`, 'success', 'Show File', () => sendBg({ type: 'SHOW_LAST_DOWNLOAD_BY_NAME', fileName: dl.filename }));
+        } else {
+          showToast(`Thumbnail save failed: ${dl.error || ''}`, 'warn');
+        }
+        return;
+      }
+
       let rec = null;
       if (adapter.apiPatterns?.length > 0 || typeof adapter.resolveOnDemand === 'function') {
         const res = await requestMain('PL_CMD_RESOLVE_ITEM', { itemId });
@@ -302,6 +327,23 @@ if (adapter && !window.__sspPlatformUiInitialized) {
       getCardMeta: (card) => {
         if (!card.querySelector('video, img, shreddit-player, shreddit-player-2, gallery-carousel')) return null;
         const itemId = adapter.extractIdFromCard(card);
+        if (adapter.id === 'pinterest') {
+          const pinImg = card.querySelector('img[src*="i.pinimg.com"]');
+          const hasVideo = Boolean(card.querySelector('video'));
+          const isThumbFeed = Boolean(!hasVideo && pinImg?.src && !pinImg.src.includes('/originals/'));
+          if (isThumbFeed) {
+            return {
+              itemId,
+              isMulti: false,
+              singleLabel: 'Original HD',
+              singleTitle: 'Fetch & download full-size original from Pinterest',
+              skipHoverBadge: true,
+              secondaryLabel: 'Thumb',
+              secondaryMode: 'thumb',
+              secondaryTitle: 'Download visible thumbnail'
+            };
+          }
+        }
         const mediaCount = card.querySelectorAll('img[src*="pbs.twimg.com/media"], img[src*="i.redd.it"], img[src*="preview.redd.it"], gallery-carousel li, ytd-backstage-image-renderer').length;
         return {
           itemId,

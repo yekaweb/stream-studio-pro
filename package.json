@@ -1,0 +1,16 @@
+{
+  "name": "stream-studio-pro",
+  "version": "2.5.0",
+  "private": true,
+  "type": "module",
+  "description": "Local Chrome MV3 studio for recording live web video streams and interactive video sessions with live layout switching and MP4/MKV/WebM export.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/check_syntax.mjs",
+    "verify": "npm run build && npm run check && npm test"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

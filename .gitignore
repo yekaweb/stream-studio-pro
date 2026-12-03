@@ -1,0 +1,5 @@
+node_modules/
+*.zip
+.taste-skill/
+.DS_Store
+Thumbs.db

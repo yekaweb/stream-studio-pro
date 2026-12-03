@@ -1,0 +1,345 @@
+import { createLogger } from './logger.js';
+import { formatDuration, formatBytes } from './format.js';
+import { stripTrackingParams } from './frame_snapper.js';
+
+const log = createLogger('floating-bar');
+const MINIMIZE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg>';
+const EXPAND_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+
+const posCache = new Map();
+let cachedMinimalDefault = null;
+let cachedBarSkin = 'flat';
+let cachedSafeBlur = false;
+
+function getPosKey() {
+  const host = String(window.location.hostname || 'web').toLowerCase().replace(/^www\./, '');
+  return `ssp_bar_pos:${host}`;
+}
+
+function getCollapseKey() {
+  const host = String(window.location.hostname || 'web').toLowerCase().replace(/^www\./, '');
+  return `ssp_bar_min:${host}`;
+}
+
+function applyBarSkin(bar, skin) {
+  bar.classList.remove('dig-skin-flat', 'dig-skin-stealth', 'dig-skin-dot');
+  const safe = ['flat', 'stealth', 'dot'].includes(skin) ? skin : 'flat';
+  bar.classList.add(`dig-skin-${safe}`);
+}
+
+export function applyContentSafeBlur(enabled) {
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.toggle('ssp-safe-blur', Boolean(enabled));
+  }
+}
+
+export function syncRuntimePrefs(s = {}, target = {}) {
+  if (s.socialFolder) target.mediaFolder = s.socialFolder;
+  if (s.socialSubfolderByUser !== undefined) target.subfolderByUser = s.socialSubfolderByUser !== false;
+  if (s.videoFormat) target.videoFormat = s.videoFormat;
+  target.filenameTemplate = s.filenameTemplate || '';
+  target.enableChatLogger = s.enableChatLogger !== false;
+  target.enableWatchlistAlerts = s.enableWatchlistAlerts !== false;
+  target.enableSnapAndCleanLink = s.enableSnapAndCleanLink !== false;
+  target.safeBlurMode = Boolean(s.safeBlurMode);
+  target.barSkin = s.barSkin || 'flat';
+
+  cachedBarSkin = target.barSkin;
+  cachedSafeBlur = target.safeBlurMode;
+  applyContentSafeBlur(target.safeBlurMode);
+  const existingBar = typeof document !== 'undefined' ? document.getElementById('desivdoIgFloatingBar') : null;
+  if (existingBar && !existingBar.querySelector('#digLiveTimer')) {
+    applyBarSkin(existingBar, target.barSkin);
+  }
+  return target;
+}
+
+function clampPosition(left, bottom, bar) {
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
+  const rect = bar.getBoundingClientRect();
+  const w = Math.max(80, rect.width || 220);
+  const h = Math.max(36, rect.height || 44);
+  return {
+    left: Math.min(Math.max(8, left), Math.max(8, vw - w - 8)),
+    bottom: Math.min(Math.max(8, bottom), Math.max(8, vh - h - 8))
+  };
+}
+
+function applySavedPosition(bar, pos) {
+  if (!pos || typeof pos.left !== 'number' || typeof pos.bottom !== 'number') return;
+  const clamped = clampPosition(pos.left, pos.bottom, bar);
+  bar.style.setProperty('left', `${Math.round(clamped.left)}px`, 'important');
+  bar.style.setProperty('bottom', `${Math.round(clamped.bottom)}px`, 'important');
+  bar.style.setProperty('right', 'auto', 'important');
+  bar.style.setProperty('top', 'auto', 'important');
+}
+
+function loadStoredBarState(bar) {
+  const posKey = getPosKey();
+  const colKey = getCollapseKey();
+  if (posCache.has(posKey)) applySavedPosition(bar, posCache.get(posKey));
+
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+  chrome.storage.local.get([posKey, colKey, 'userSettings'], (res) => {
+    if (chrome.runtime?.lastError) return;
+    if (res?.[posKey]) {
+      posCache.set(posKey, res[posKey]);
+      applySavedPosition(bar, res[posKey]);
+    }
+    const minDefault = Boolean(res?.userSettings?.floatingBarMinimal);
+    cachedMinimalDefault = minDefault;
+    cachedBarSkin = res?.userSettings?.barSkin || 'flat';
+    cachedSafeBlur = Boolean(res?.userSettings?.safeBlurMode);
+    applyBarSkin(bar, cachedBarSkin);
+    applyContentSafeBlur(cachedSafeBlur);
+    const isCollapsed = res?.[colKey] !== undefined ? Boolean(res[colKey]) : (minDefault || cachedBarSkin === 'dot');
+    posCache.set(colKey, isCollapsed);
+    bar.classList.toggle('dig-bar-collapsed', isCollapsed);
+    updateMinButton(bar, isCollapsed);
+  });
+}
+
+function updateMinButton(bar, isCollapsed) {
+  const btn = bar.querySelector('.dig-pill-min');
+  if (!btn) return;
+  btn.title = isCollapsed ? 'Expand controls' : 'Minimize bar';
+  btn.innerHTML = isCollapsed ? EXPAND_SVG : MINIMIZE_SVG;
+}
+
+/**
+ * Adds collapse/minimal toggle and persisted per-host drag repositioning to the floating bar.
+ */
+export function attachFloatingBarEnhancements(bar, { allowMinimize = true, forceExpanded = false } = {}) {
+  if (!bar) return;
+
+  const posKey = getPosKey();
+  const colKey = getCollapseKey();
+
+  const initialCollapsed = forceExpanded
+    ? false
+    : (posCache.has(colKey) ? Boolean(posCache.get(colKey)) : (Boolean(cachedMinimalDefault) || cachedBarSkin === 'dot'));
+
+  bar.classList.toggle('dig-bar-collapsed', initialCollapsed);
+  applyBarSkin(bar, forceExpanded ? 'flat' : cachedBarSkin);
+  applyContentSafeBlur(cachedSafeBlur);
+
+  const brand = bar.querySelector('.dig-float-brand');
+  if (brand) {
+    brand.title = 'Drag to reposition';
+    brand.style.cursor = 'grab';
+  }
+
+  if (allowMinimize && !bar.querySelector('.dig-pill-min')) {
+    const minBtn = document.createElement('button');
+    minBtn.type = 'button';
+    minBtn.className = 'dig-pill-btn dig-pill-min';
+    minBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = !bar.classList.contains('dig-bar-collapsed');
+      bar.classList.toggle('dig-bar-collapsed', next);
+      posCache.set(colKey, next);
+      updateMinButton(bar, next);
+      if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+        chrome.storage.local.set({ [colKey]: next }).catch((err) => log.debug('Collapse save skipped', err));
+      }
+      requestAnimationFrame(() => applySavedPosition(bar, posCache.get(posKey)));
+    });
+    bar.appendChild(minBtn);
+  }
+  updateMinButton(bar, bar.classList.contains('dig-bar-collapsed'));
+
+  if (!bar.dataset.sspDragBound) {
+    bar.dataset.sspDragBound = '1';
+
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let startLeft = 20;
+    let startBottom = 20;
+
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest('button, a, input, select')) return;
+      dragging = true;
+      moved = false;
+      const rect = bar.getBoundingClientRect();
+      startX = e.clientX;
+      startY = e.clientY;
+      startLeft = rect.left;
+      startBottom = (window.innerHeight || 800) - rect.bottom;
+      bar.classList.add('dig-bar-dragging');
+      if (bar.setPointerCapture) bar.setPointerCapture(e.pointerId);
+    });
+
+    bar.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 5) return;
+      moved = true;
+      const nextPos = clampPosition(startLeft + dx, startBottom - dy, bar);
+      applySavedPosition(bar, nextPos);
+      posCache.set(posKey, nextPos);
+    });
+
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      bar.classList.remove('dig-bar-dragging');
+      if (moved && posCache.has(posKey) && typeof chrome !== 'undefined' && chrome.storage?.local) {
+        chrome.storage.local.set({ [posKey]: posCache.get(posKey) }).catch((err) => log.debug('Pos save skipped', err));
+      }
+    };
+
+    bar.addEventListener('pointerup', endDrag);
+    bar.addEventListener('pointercancel', endDrag);
+    loadStoredBarState(bar);
+  } else {
+    applySavedPosition(bar, posCache.get(posKey));
+  }
+}
+
+/**
+ * Attaches a Pre-Flight Resolution Pill badge on hover over a media card action button.
+ */
+export function attachResolutionHoverBadge(btn, container) {
+  if (!btn || !container || btn.dataset.sspResBound) return;
+  btn.dataset.sspResBound = '1';
+  btn.addEventListener('mouseenter', () => {
+    const v = container.querySelector('video');
+    if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+      btn.title = `Ready: ${v.videoWidth}x${v.videoHeight} Video`;
+      btn.dataset.resBadge = `${v.videoHeight}p`;
+      return;
+    }
+    const imgs = Array.from(container.querySelectorAll('img')).filter((im) => im.naturalWidth >= 180);
+    if (imgs.length > 0) {
+      imgs.sort((a, b) => (b.naturalWidth * b.naturalHeight) - (a.naturalWidth * a.naturalHeight));
+      const top = imgs[0];
+      btn.title = `Ready: ${top.naturalWidth}x${top.naturalHeight} Photo`;
+      btn.dataset.resBadge = `${Math.max(top.naturalWidth, top.naturalHeight)}px`;
+    }
+  });
+}
+
+export function updateLiveVuMeter(recState) {
+  const tEl = document.getElementById('digLiveTimer');
+  if (tEl) tEl.innerText = formatDuration(recState.elapsedSec);
+  const sEl = document.getElementById('digLiveSize');
+  if (sEl) sEl.innerText = formatBytes(recState.bytesRecorded);
+  const aEl = document.getElementById('digLiveAudio');
+  if (aEl) {
+    aEl.innerText = recState.muted ? 'Muted' : 'Audio On';
+    aEl.style.color = recState.muted ? '#e5566f' : '#34d399';
+  }
+  const vu = document.getElementById('digLiveVu');
+  if (vu) {
+    const lvl = Number(recState.audioLevel) || 0;
+    const bars = vu.querySelectorAll('i');
+    bars.forEach((b, idx) => {
+      const h = Math.max(3, Math.round(3 + lvl * (idx + 1) * 3.5));
+      b.style.height = `${Math.min(14, h)}px`;
+      b.classList.toggle('silent', recState.muted || lvl < 0.02);
+    });
+  }
+  const mEl = document.getElementById('digLiveMarkBtn');
+  if (mEl && recState.bookmarkCount > 0) {
+    mEl.innerText = `Mark (${recState.bookmarkCount})`;
+  }
+}
+
+export function mountActiveRecBar(bar, liveRecorder, { enableSnap = true, onToast = null } = {}) {
+  const recState = liveRecorder.getPublicState();
+  const isPaused = recState.state === 'PAUSED';
+  bar.innerHTML = `
+    <span class="dig-live-dot ${isPaused ? 'paused' : ''}"></span>
+    <span style="color:${isPaused ? '#e5a93b' : '#f38896'};font-size:11px;font-weight:700;">${isPaused ? 'PAUSED' : 'REC'}</span>
+    <span class="dig-live-timer" id="digLiveTimer">${formatDuration(recState.elapsedSec)}</span>
+    <span class="dig-live-size" id="digLiveSize">${formatBytes(recState.bytesRecorded)}</span>
+    <span class="dig-live-vu" id="digLiveVu" title="Audio signal meter"><i></i><i></i><i></i><i></i></span>
+    <span class="dig-live-audio" id="digLiveAudio">${recState.muted ? 'Muted' : 'Audio On'}</span>
+  `;
+
+  const bMark = document.createElement('button');
+  bMark.type = 'button';
+  bMark.id = 'digLiveMarkBtn';
+  bMark.className = 'dig-pill-btn';
+  bMark.title = 'Bookmark highlight timestamp for quick trimming';
+  bMark.textContent = recState.bookmarkCount > 0 ? `Mark (${recState.bookmarkCount})` : 'Mark';
+  bMark.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const bm = liveRecorder.markBookmark();
+    if (bm && onToast) onToast(`Highlight marked at ${formatDuration(bm.sec)}`, 'success');
+  });
+  bar.appendChild(bMark);
+
+  if (enableSnap) {
+    const bSnap = document.createElement('button');
+    bSnap.type = 'button';
+    bSnap.className = 'dig-pill-btn';
+    bSnap.title = 'Save HD PNG frame snapshot';
+    bSnap.textContent = 'Snap';
+    bSnap.addEventListener('click', (e) => {
+      e.stopPropagation();
+      liveRecorder.snapActiveFrame();
+    });
+    bar.appendChild(bSnap);
+  }
+
+  const bP = document.createElement('button');
+  bP.type = 'button';
+  bP.className = 'dig-pill-btn';
+  bP.textContent = isPaused ? 'Resume' : 'Pause';
+  bP.addEventListener('click', (e) => {
+    e.stopPropagation();
+    liveRecorder.togglePause();
+  });
+  bar.appendChild(bP);
+
+  const bS = document.createElement('button');
+  bS.type = 'button';
+  bS.className = 'dig-pill-btn dig-pill-carousel';
+  bS.textContent = 'Stop & Save';
+  bS.addEventListener('click', (e) => {
+    e.stopPropagation();
+    liveRecorder.stop('');
+  });
+  bar.appendChild(bS);
+
+  updateLiveVuMeter(recState);
+}
+
+export function appendVideoUtilityButtons(bar, liveRecorder, { enableSnap = true, onToast = null } = {}) {
+  if (!enableSnap) return;
+  if (document.querySelector('video')) {
+    const bSnap = document.createElement('button');
+    bSnap.type = 'button';
+    bSnap.className = 'dig-pill-btn';
+    bSnap.title = 'Save pure HD video frame without site overlay';
+    bSnap.textContent = 'Snap';
+    bSnap.addEventListener('click', (e) => {
+      e.stopPropagation();
+      liveRecorder.snapActiveFrame();
+    });
+    bar.appendChild(bSnap);
+  }
+
+  const bClean = document.createElement('button');
+  bClean.type = 'button';
+  bClean.className = 'dig-pill-btn';
+  bClean.title = 'Copy clean URL without tracking parameters';
+  bClean.textContent = 'Clean URL';
+  bClean.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const cleaned = stripTrackingParams(window.location.href);
+    try {
+      await navigator.clipboard.writeText(cleaned);
+      if (onToast) onToast('Copied clean URL without tracking parameters', 'success');
+    } catch (err) {
+      if (onToast) onToast(cleaned, 'info');
+    }
+  });
+  bar.appendChild(bClean);
+}

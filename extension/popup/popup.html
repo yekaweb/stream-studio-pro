@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <title>Stream Studio Pro</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-left">
+          <svg class="mark" viewBox="0 0 128 128" aria-hidden="true">
+            <rect x="4" y="4" width="120" height="120" rx="28" fill="#161616" stroke="#2c2c2c" stroke-width="2"/>
+            <circle cx="64" cy="35" r="7.5" fill="#e5484d"/>
+            <path d="M45 24 A22 22 0 0 0 45 46" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+            <path d="M83 24 A22 22 0 0 1 83 46" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+            <path d="M33 17 A35 35 0 0 0 33 53" fill="none" stroke="#34d399" stroke-opacity="0.4" stroke-width="5" stroke-linecap="round"/>
+            <path d="M95 17 A35 35 0 0 1 95 53" fill="none" stroke="#34d399" stroke-opacity="0.4" stroke-width="5" stroke-linecap="round"/>
+            <path d="M64 58 V81 M53 71 L64 82 L75 71" fill="none" stroke="#ffffff" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M30 79 V89 A14 14 0 0 0 44 103 H84 A14 14 0 0 0 98 89 V79" fill="none" stroke="#34d399" stroke-width="7.5" stroke-linecap="round"/>
+          </svg>
+          <h1 class="wordmark">Stream Studio Pro</h1>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn-chip" id="btnToggleSafeBlur" title="Privacy safe blur">Safe Blur</button>
+          <button type="button" class="btn-chip" id="btnOpenCommandPalette" title="Command palette (Ctrl+K)">Cmd</button>
+          <button type="button" class="btn-chip" id="btnOpenSidePanel" title="Dock in browser side panel">Side Panel</button>
+        </div>
+      </div>
+      <nav class="tabs" aria-label="Views">
+        <button type="button" class="tab active" data-tab="tab-studio">Studio</button>
+        <button type="button" class="tab" data-tab="tab-active">Active <span class="tab-count num" id="activeCountBadge">0</span></button>
+        <button type="button" class="tab" data-tab="tab-library">Library</button>
+        <button type="button" class="tab" data-tab="tab-platforms">Sites</button>
+        <button type="button" class="tab" data-tab="tab-settings">Settings</button>
+      </nav>
+    </header>
+
+    <main class="main">
+      <!-- Studio View -->
+      <section class="pane active" id="tab-studio">
+        <div class="panel">
+          <div class="panel-head">
+            <span class="state-dot" id="studioDot" aria-hidden="true"></span>
+            <h2 class="panel-title" id="studioTitle">No active video tab</h2>
+          </div>
+          <p class="panel-copy" id="studioDesc">Open a web video session or live broadcast tab to capture video locally to your Downloads folder.</p>
+          <div class="actions" id="studioActions">
+            <button type="button" class="btn-primary" id="btnOpenManager">Open recording manager</button>
+          </div>
+        </div>
+
+        <div class="drop-zone" id="sspDropZone">
+          <span class="drop-title">Drop a local video file to trim or paste a link to clean &amp; open</span>
+          <input type="url" id="sspDropUrlInput" class="control" placeholder="Paste https:// link or drop .mp4/.webm here..." />
+          <div id="dropAnalyzeResult" class="drop-result"></div>
+        </div>
+
+        <div class="spec-strip" aria-label="Current capture profile">
+          <div class="spec-row"><span class="spec-key">Format</span><span class="spec-val" id="summaryFormat">MP4 (H.264)</span></div>
+          <div class="spec-row"><span class="spec-key">Layout</span><span class="spec-val" id="summaryLayout">Side-by-side</span></div>
+          <div class="spec-row"><span class="spec-key">Audio</span><span class="spec-val" id="summaryAudio">Remote and mic</span></div>
+          <div class="spec-row"><span class="spec-key">Save mode</span><span class="spec-val" id="summarySave">Single file with backup</span></div>
+        </div>
+      </section>
+
+      <!-- Active Recordings View -->
+      <section class="pane" id="tab-active">
+        <div class="row-head">
+          <h2 class="section-heading">Active recordings</h2>
+          <button type="button" class="btn-text" id="btnOpenManagerTop">Open full view</button>
+        </div>
+        <div id="activeList" class="active-list">
+          <div class="empty-panel">No recordings are running right now.</div>
+        </div>
+      </section>
+
+      <!-- Media Library & Audit Log View -->
+      <section class="pane" id="tab-library">
+        <div class="row-head">
+          <h2 class="section-heading">Media library <span class="num" id="libraryCount">0 items</span></h2>
+          <div class="actions">
+            <button type="button" class="btn-text" id="btnExportLibraryZip">Export ZIP</button>
+            <button type="button" class="btn-text" id="btnClearLibrary">Clear</button>
+          </div>
+        </div>
+        <input type="search" id="librarySearch" class="control" placeholder="Filter by platform, creator, or file..." />
+        <div id="libraryList" class="active-list">
+          <div class="empty-panel">No captured streams or media downloads logged yet.</div>
+        </div>
+      </section>
+
+      <!-- Supported Platforms & Watchlist -->
+      <section class="pane" id="tab-platforms">
+        <div class="watch-box" id="watchlistPanel">
+          <div class="row-head">
+            <h2 class="section-heading">Live Watchlist Alerts</h2>
+            <button type="button" class="btn-text" id="btnCheckWatchlistNow">Check live</button>
+          </div>
+          <div class="watch-form">
+            <select id="watchPlatSelect" class="control watch-select">
+              <option value="twitch">Twitch</option>
+              <option value="kick">Kick</option>
+              <option value="youtube">YouTube</option>
+              <option value="trovo">Trovo</option>
+              <option value="chzzk">CHZZK</option>
+            </select>
+            <input type="text" id="watchChannelInput" class="control" placeholder="Channel name..." />
+            <button type="button" class="btn-secondary" id="btnAddWatchlist">Add</button>
+          </div>
+          <div id="watchlistItems" class="active-list"></div>
+        </div>
+        <p class="watch-note" id="watchlistDisabledNote" style="display:none;">Streamer live watchlist alerts are turned off in Settings.</p>
+
+        <div class="row-head">
+          <h2 class="section-heading">Supported platforms (24 + Web)</h2>
+          <button type="button" class="btn-text" id="btnOpenWelcome">Quick tour</button>
+        </div>
+        <input type="search" id="platformSearch" class="control" placeholder="Search Twitch, X, Reddit, Discord..." />
+        <div id="platformsGrid" class="plat-grid"></div>
+      </section>
+
+      <!-- Settings View -->
+      <section class="pane" id="tab-settings">
+        <div class="panel form-panel">
+          <h2 class="section-heading">Capture defaults</h2>
+          <div class="field">
+            <label for="setVideoFormat">Video format</label>
+            <select id="setVideoFormat" class="control">
+              <option value="mp4">MP4 (H.264)</option>
+              <option value="mkv">MKV (Matroska)</option>
+              <option value="webm_vp8">WebM (VP8)</option>
+              <option value="webm_vp9">WebM (VP9)</option>
+              <option value="auto">Auto (browser default)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="setVideoMode">Default layout</label>
+            <select id="setVideoMode" class="control">
+              <option value="both_sbs">Side-by-side</option>
+              <option value="both_pip">Picture-in-picture</option>
+              <option value="remote_only">Remote feed only</option>
+              <option value="local_only">Self camera only</option>
+              <option value="tab_fallback">Full browser tab</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="setAudioMode">Audio mix</label>
+            <select id="setAudioMode" class="control">
+              <option value="both">Remote and microphone</option>
+              <option value="remote">Remote audio only</option>
+              <option value="local">Microphone only</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="setSaveMethod">Saving method</label>
+            <select id="setSaveMethod" class="control">
+              <option value="single_safe">Single file with disconnect backup</option>
+              <option value="auto_split">Auto-split into timed parts</option>
+              <option value="standard_live">Open preview player on stop</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="setSplitMinutes">Split interval</label>
+            <select id="setSplitMinutes" class="control">
+              <option value="5">5 minutes</option>
+              <option value="15">15 minutes</option>
+              <option value="20">20 minutes</option>
+              <option value="30" selected>30 minutes</option>
+              <option value="45">45 minutes</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="panel form-panel">
+          <h2 class="section-heading">Optional feature modules</h2>
+          <div class="switch-row">
+            <div>
+              <span class="switch-title">Live chat logger (.srt subtitles)</span>
+              <span class="switch-desc">Save synchronized chat transcript during live recordings</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="setEnableChatLogger" checked /><span class="switch-track"></span></label>
+          </div>
+          <div class="switch-row">
+            <div>
+              <span class="switch-title">Streamer online alerts</span>
+              <span class="switch-desc">Monitor Twitch, Kick, Trovo &amp; CHZZK watchlist</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="setEnableWatchlistAlerts" checked /><span class="switch-track"></span></label>
+          </div>
+          <div class="switch-row">
+            <div>
+              <span class="switch-title">Snap HD frame &amp; Clean URL tools</span>
+              <span class="switch-desc">Show screenshot and tracking-free link pills on videos</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="setEnableSnapAndCleanLink" checked /><span class="switch-track"></span></label>
+          </div>
+        </div>
+
+        <div class="panel form-panel">
+          <h2 class="section-heading">Appearance, skin &amp; naming</h2>
+          <div class="field">
+            <label for="setBarSkin">Floating bar skin</label>
+            <select id="setBarSkin" class="control">
+              <option value="flat">Studio Flat (high contrast)</option>
+              <option value="stealth">Ghost Stealth (translucent until hover)</option>
+              <option value="dot">Minimal Dot (start collapsed)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="setStudioAccent">Studio accent color</label>
+            <select id="setStudioAccent" class="control">
+              <option value="emerald">Emerald (#34d399)</option>
+              <option value="sky">Sky Cyan (#38bdf8)</option>
+              <option value="amber">Studio Gold (#e5a93b)</option>
+              <option value="white">Monochrome White (#ffffff)</option>
+            </select>
+          </div>
+          <div class="switch-row">
+            <div>
+              <span class="switch-title">Compact layout density</span>
+              <span class="switch-desc">Tighter spacing for smaller viewports</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="setStudioDensity" /><span class="switch-track"></span></label>
+          </div>
+          <div class="switch-row">
+            <div>
+              <span class="switch-title">Privacy safe blur</span>
+              <span class="switch-desc">Blur thumbnails and library names until hover</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="setSafeBlur" /><span class="switch-track"></span></label>
+          </div>
+          <div class="field">
+            <label for="setSessionFolder">Sessions folder</label>
+            <input type="text" id="setSessionFolder" class="control" value="StreamStudio_Sessions" />
+          </div>
+          <div class="field">
+            <label for="setSocialFolder">Streams and media folder</label>
+            <input type="text" id="setSocialFolder" class="control" value="StreamStudio_Media" />
+          </div>
+          <div class="field">
+            <label for="setFilenameTemplate">Filename template (optional)</label>
+            <input type="text" id="setFilenameTemplate" class="control" placeholder="{platform}_{username}_{type}_{date}_{id}" />
+            <span class="field-hint">Tokens: {platform} {username} {type} {slide} {kind} {date} {id}</span>
+            <code class="tpl-preview num" id="filenamePreview">TW_shroud_Live_Video.mp4</code>
+          </div>
+          <div class="switch-row">
+            <div>
+              <span class="switch-title">Separate folder per channel</span>
+              <span class="switch-desc">Group saved files by channel name</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="setSubfolderByUser" checked /><span class="switch-track"></span></label>
+          </div>
+          <div class="switch-row">
+            <div>
+              <span class="switch-title">Start floating bar minimized</span>
+              <span class="switch-desc">Keep on-page controls compact until expanded</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="setMinimalBar" /><span class="switch-track"></span></label>
+          </div>
+          <div class="field">
+            <label for="setLicenseKey">Studio key (optional)</label>
+            <input type="text" id="setLicenseKey" class="control" placeholder="All features unlocked locally" />
+          </div>
+          <div class="save-row">
+            <span class="save-stamp" id="saveToast" role="status" aria-live="polite"></span>
+            <button type="button" class="btn-primary" id="btnSaveSettings">Save changes</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span>Saved locally in Downloads</span>
+      <span class="num">v2.5.0</span>
+    </footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

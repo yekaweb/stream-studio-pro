@@ -1,0 +1,2703 @@
+/* Built by Stream Studio Pro esbuild pipeline (do not edit bundle directly; edit src/) */
+(() => {
+  // src/shared/logger.js
+  var LOG_RING = [];
+  var MAX_RING = 120;
+  function record(level, scope, message, detail) {
+    const entry = {
+      ts: Date.now(),
+      level,
+      scope,
+      message: String(message || ""),
+      detail: detail instanceof Error ? detail.message : detail
+    };
+    LOG_RING.push(entry);
+    if (LOG_RING.length > MAX_RING) LOG_RING.shift();
+    return entry;
+  }
+  function createLogger(scope) {
+    return {
+      debug(message, detail) {
+        record("debug", scope, message, detail);
+      },
+      info(message, detail) {
+        record("info", scope, message, detail);
+      },
+      warn(message, detail) {
+        record("warn", scope, message, detail);
+        if (typeof console !== "undefined" && typeof console.warn === "function") {
+          console.warn(`[StreamStudio:${scope}] ${message}`, detail ?? "");
+        }
+      },
+      error(message, detail) {
+        record("error", scope, message, detail);
+        if (typeof console !== "undefined" && typeof console.error === "function") {
+          console.error(`[StreamStudio:${scope}] ${message}`, detail ?? "");
+        }
+      }
+    };
+  }
+
+  // src/shared/bridge.js
+  var log = createLogger("bridge");
+  function generateNonce() {
+    const bytes = new Uint8Array(16);
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  function getOrCreatePageNonce(attrName = "data-ssp-nonce") {
+    const root = document.documentElement;
+    if (!root) return generateNonce();
+    const existing = root.getAttribute(attrName);
+    if (existing && existing.length >= 16) return existing;
+    const fresh = generateNonce();
+    root.setAttribute(attrName, fresh);
+    return fresh;
+  }
+  function createWindowBridge(channel, side, attrName = "data-ssp-nonce") {
+    const nonce = getOrCreatePageNonce(attrName);
+    const origin = window.location && window.location.origin && window.location.origin !== "null" ? window.location.origin : "*";
+    function post(type, payload = {}) {
+      try {
+        window.postMessage({ channel, from: side, nonce, type, payload }, origin);
+      } catch (err) {
+        log.warn(`postMessage failed on ${channel}`, err);
+      }
+    }
+    function onMessage(handler) {
+      const listener = (ev) => {
+        if (ev.source !== window) return;
+        if (origin !== "*" && ev.origin !== origin) return;
+        const msg = ev.data;
+        if (!msg || msg.channel !== channel || msg.from === side) return;
+        if (msg.nonce !== nonce) return;
+        handler(msg.type, msg.payload || {});
+      };
+      window.addEventListener("message", listener);
+      return () => window.removeEventListener("message", listener);
+    }
+    return { post, onMessage, nonce };
+  }
+
+  // src/shared/format.js
+  var FORMAT_CANDIDATES = {
+    mp4: {
+      ext: "mp4",
+      label: "MP4 (H.264)",
+      mimes: [
+        "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+        "video/mp4;codecs=avc1,mp4a",
+        "video/mp4;codecs=avc1,opus",
+        "video/mp4;codecs=h264,aac",
+        "video/mp4"
+      ],
+      videoOnlyMimes: [
+        "video/mp4;codecs=avc1.42E01E",
+        "video/mp4;codecs=avc1",
+        "video/mp4"
+      ]
+    },
+    mkv: {
+      ext: "mkv",
+      label: "MKV (Matroska)",
+      mimes: [
+        "video/x-matroska;codecs=avc1,opus",
+        "video/x-matroska;codecs=vp8,opus",
+        "video/x-matroska;codecs=vp9,opus",
+        "video/x-matroska"
+      ],
+      videoOnlyMimes: [
+        "video/x-matroska;codecs=avc1",
+        "video/x-matroska;codecs=vp8",
+        "video/x-matroska"
+      ]
+    },
+    webm_vp8: {
+      ext: "webm",
+      label: "WebM (VP8)",
+      mimes: [
+        "video/webm;codecs=vp8,opus",
+        "video/webm"
+      ],
+      videoOnlyMimes: [
+        "video/webm;codecs=vp8",
+        "video/webm"
+      ]
+    },
+    webm_vp9: {
+      ext: "webm",
+      label: "WebM (VP9)",
+      mimes: [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp8,opus",
+        "video/webm"
+      ],
+      videoOnlyMimes: [
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
+        "video/webm"
+      ]
+    }
+  };
+  function isMimeSupported(mime, checker = null) {
+    if (typeof checker === "function") return Boolean(checker(mime));
+    try {
+      return typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(mime);
+    } catch (err) {
+      return false;
+    }
+  }
+  function resolveRecordingFormat(preferred = "auto", checker = null, { hasAudio = true } = {}) {
+    const order = preferred && FORMAT_CANDIDATES[preferred] ? [preferred, "webm_vp8", "mkv", "mp4", "webm_vp9"] : ["mp4", "webm_vp8", "mkv", "webm_vp9"];
+    for (const key of order) {
+      const def = FORMAT_CANDIDATES[key];
+      const list = hasAudio ? def.mimes : def.videoOnlyMimes || def.mimes;
+      const matched = list.find((m) => isMimeSupported(m, checker));
+      if (matched) {
+        return {
+          key,
+          mimeType: matched,
+          ext: def.ext,
+          label: def.label,
+          fellBack: Boolean(preferred && preferred !== "auto" && key !== preferred)
+        };
+      }
+    }
+    return { key: "webm_vp8", mimeType: "video/webm", ext: "webm", label: "WebM", fellBack: false };
+  }
+  function formatDuration(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor(s % 3600 / 60);
+    const r = s % 60;
+    return [h, m, r].map((n) => String(n).padStart(2, "0")).join(":");
+  }
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return "0.0 MB";
+    const mb = n / (1024 * 1024);
+    if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+    if (mb < 0.1) return `${(n / 1024).toFixed(0)} KB`;
+    return `${mb.toFixed(1)} MB`;
+  }
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = String(reader.result || "");
+        resolve(res.split(",")[1] || "");
+      };
+      reader.onerror = () => reject(reader.error || new Error("FileReader failed"));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  // src/shared/sanitize.js
+  function escapeHtml(str) {
+    return String(str ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function sanitizeFilename(str, fallback = "Session", maxLen = 48) {
+    const cleaned = String(str ?? "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/\.{2,}/g, "_").replace(/\s+/g, "_").replace(/_+/g, "_").replace(/^[._]+|[._]+$/g, "").slice(0, maxLen);
+    return cleaned || fallback;
+  }
+  function sanitizeFolderPath(folder, fallback = "StreamStudio_Sessions") {
+    const raw = String(folder ?? "").replace(/\\/g, "/");
+    const segments = raw.split("/").map((seg) => seg.trim()).filter((seg) => seg.length > 0 && seg !== "." && seg !== "..").map((seg) => seg.replace(/[^a-zA-Z0-9_\-]/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "")).filter((seg) => seg.length > 0).slice(0, 4);
+    return segments.length > 0 ? segments.join("/") : fallback;
+  }
+
+  // src/shared/filename_builder.js
+  function formatTimestampForFilename(ts) {
+    const num = Number(ts);
+    if (!Number.isFinite(num) || num <= 0) return "";
+    const ms = num < 1e12 ? num * 1e3 : num;
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime()) || d.getFullYear() < 2010 || d.getFullYear() > 2100) return "";
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mi = String(d.getMinutes()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}_${hh}${mi}`;
+  }
+  var CONTENT_TYPE_LABELS = {
+    post: "Post",
+    photo: "Post",
+    video: "Video",
+    reel: "Reel",
+    carousel: "Carousel",
+    slideshow: "Slideshow",
+    story: "Story",
+    highlight: "Highlight",
+    live: "Live",
+    clip: "Clip"
+  };
+  function applyFilenameTemplate(template, tokens = {}) {
+    const raw = String(template || "").trim();
+    if (!raw) return "";
+    let rendered = raw.replace(/\{platform\}/gi, tokens.platform || "MEDIA").replace(/\{username\}/gi, tokens.username || "creator").replace(/\{type\}/gi, tokens.type || "Post").replace(/\{slide\}/gi, tokens.slide || "Single").replace(/\{kind\}/gi, tokens.kind || "Video").replace(/\{date\}/gi, tokens.date || "").replace(/\{id\}/gi, tokens.id || "");
+    rendered = rendered.replace(/__+/g, "_").replace(/^_+|_+$/g, "").replace(/\.\{ext\}/gi, "");
+    const cleanBase = sanitizeFilename(rendered, "media_file", 160);
+    const ext = sanitizeFilename(tokens.ext || "mp4", "mp4", 8).toLowerCase();
+    return cleanBase.endsWith(`.${ext}`) ? cleanBase : `${cleanBase}.${ext}`;
+  }
+  function buildDescriptiveFilename({
+    platform = "IG",
+    username = "creator",
+    contentType = "post",
+    slideIndex = 0,
+    totalSlides = 1,
+    mediaKind = "video",
+    postedAt = 0,
+    code = "",
+    ext = "",
+    template = ""
+  } = {}) {
+    const platTag = sanitizeFilename(platform, "MEDIA", 10).toUpperCase();
+    const userPart = sanitizeFilename(String(username || "creator").replace(/^@+/, ""), "creator", 28);
+    const rawType = String(contentType || "post").toLowerCase();
+    const typeLabel = CONTENT_TYPE_LABELS[rawType] || sanitizeFilename(rawType, "Post", 16);
+    const total = Math.max(1, Number(totalSlides) || 1);
+    const idx = Math.max(0, Number(slideIndex) || 0);
+    const padWidth = total >= 100 ? 3 : 2;
+    let slideLabel = "";
+    if (rawType !== "live") {
+      if (total > 1) {
+        const curStr = String(idx + 1).padStart(padWidth, "0");
+        const totStr = String(total).padStart(padWidth, "0");
+        slideLabel = `Slide${curStr}of${totStr}`;
+      } else {
+        slideLabel = "Single";
+      }
+    }
+    const kindNorm = String(mediaKind || "video").toLowerCase();
+    const kindLabel = kindNorm === "image" || kindNorm === "photo" ? "Photo" : kindNorm === "audio" ? "Audio" : "Video";
+    const datePart = formatTimestampForFilename(postedAt) || `Saved_${formatTimestampForFilename(Date.now())}`;
+    const rawCode = String(code || "").trim();
+    const shortCode = rawCode.length > 14 ? rawCode.slice(-12) : rawCode;
+    const codePart = shortCode ? sanitizeFilename(shortCode, "", 16) : "";
+    const resolvedExt = sanitizeFilename(
+      ext || (kindLabel === "Photo" ? "jpg" : kindLabel === "Audio" ? "mp3" : "mp4"),
+      "mp4",
+      8
+    ).toLowerCase();
+    if (template && String(template).trim()) {
+      const templated = applyFilenameTemplate(template, {
+        platform: platTag,
+        username: userPart,
+        type: typeLabel,
+        slide: slideLabel || "Live",
+        kind: kindLabel,
+        date: datePart,
+        id: codePart || "0",
+        ext: resolvedExt
+      });
+      if (templated) return templated;
+    }
+    const parts = [platTag, userPart, typeLabel, slideLabel, kindLabel, datePart, codePart].filter(Boolean);
+    return `${parts.join("_")}.${resolvedExt}`;
+  }
+  function buildMediaTargetFolder({ baseFolder = "StreamStudio_Media", platformFolder = "", username = "", subfolderByUser = true } = {}) {
+    const segments = [sanitizeFolderPath(baseFolder, "StreamStudio_Media")];
+    if (platformFolder) {
+      const p = sanitizeFilename(platformFolder, "", 24);
+      if (p) segments.push(p);
+    }
+    if (subfolderByUser && username) {
+      const u = sanitizeFilename(String(username).replace(/^@+/, ""), "", 32);
+      if (u) segments.push(u);
+    }
+    return sanitizeFolderPath(segments.join("/"), "StreamStudio_Media");
+  }
+
+  // src/shared/video_studio.js
+  function patchWebmSeekableDuration(arrayBuffer, durationMs) {
+    if (!(arrayBuffer instanceof ArrayBuffer) || arrayBuffer.byteLength < 64) {
+      return { patched: false, buffer: arrayBuffer };
+    }
+    const ms = Number(durationMs);
+    if (!Number.isFinite(ms) || ms <= 0) {
+      return { patched: false, buffer: arrayBuffer };
+    }
+    const copy = arrayBuffer.slice(0);
+    const bytes = new Uint8Array(copy);
+    if (bytes[0] !== 26 || bytes[1] !== 69 || bytes[2] !== 223 || bytes[3] !== 163) {
+      return { patched: false, buffer: arrayBuffer };
+    }
+    const scanLimit = Math.min(bytes.length - 12, 4096);
+    let timecodeScale = 1e6;
+    for (let i = 4; i < scanLimit; i++) {
+      if (bytes[i] === 42 && bytes[i + 1] === 215 && bytes[i + 2] === 177) {
+        const szByte = bytes[i + 3];
+        const len = szByte & 127;
+        if (szByte & 128 && len >= 1 && len <= 4 && i + 4 + len <= bytes.length) {
+          let val = 0;
+          for (let b = 0; b < len; b++) val = val * 256 + bytes[i + 4 + b];
+          if (val > 0) timecodeScale = val;
+        }
+      }
+      if (bytes[i] === 68 && bytes[i + 1] === 137) {
+        const sizeByte = bytes[i + 2];
+        const scaledDuration = ms * 1e6 / timecodeScale;
+        const view = new DataView(copy);
+        if (sizeByte === 136 && i + 11 <= bytes.length) {
+          view.setFloat64(i + 3, scaledDuration, false);
+          return { patched: true, buffer: copy };
+        }
+        if (sizeByte === 132 && i + 7 <= bytes.length) {
+          view.setFloat32(i + 3, scaledDuration, false);
+          return { patched: true, buffer: copy };
+        }
+      }
+    }
+    return { patched: false, buffer: arrayBuffer };
+  }
+
+  // src/shared/chat_logger.js
+  var log2 = createLogger("chat-logger");
+  var CHAT_SELECTORS = [
+    ".chat-scrollable-area__message-container .chat-line__message",
+    // Twitch
+    '[data-test-selector="chat-line-message"]',
+    '[class*="chat-entry"]',
+    // Kick
+    "#chatroom .chat-message-item",
+    '[class*="live_chatting_message"]',
+    // CHZZK
+    '[class*="chatting-list"] li',
+    // SOOP / Afreeca
+    ".chat-list .chat-item",
+    // Trovo / Bigo / Aparat
+    '[data-e2e="chat-message"]',
+    // TikTok
+    ".rumble-chat--message",
+    "yt-live-chat-text-message-renderer"
+    // YouTube Live Chat
+  ];
+  function formatSrtTimestamp(ms) {
+    const safeMs = Math.max(0, Math.floor(Number(ms) || 0));
+    const hrs = Math.floor(safeMs / 36e5);
+    const mins = Math.floor(safeMs % 36e5 / 6e4);
+    const secs = Math.floor(safeMs % 6e4 / 1e3);
+    const millis = safeMs % 1e3;
+    return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")},${String(millis).padStart(3, "0")}`;
+  }
+  function buildChatSrt(messages = []) {
+    if (!Array.isArray(messages) || messages.length === 0) return "";
+    const blocks = [];
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      const startMs = Math.max(0, Number(m.offsetMs) || 0);
+      const nextMs = messages[i + 1] ? Number(messages[i + 1].offsetMs) : startMs + 4500;
+      const endMs = Math.max(startMs + 1500, Math.min(startMs + 6e3, nextMs));
+      const author = String(m.author || "Viewer").trim();
+      const text = String(m.text || "").trim();
+      if (!text) continue;
+      blocks.push(`${blocks.length + 1}
+${formatSrtTimestamp(startMs)} --> ${formatSrtTimestamp(endMs)}
+${author}: ${text}`);
+    }
+    return blocks.join("\n\n");
+  }
+  function extractAuthorAndText(node) {
+    if (!node || typeof node.querySelector !== "function") return null;
+    const authorEl = node.querySelector('.chat-author__display-name, [class*="username"], [class*="author"], [data-e2e="chat-message-owner"], #author-name, strong');
+    const textEl = node.querySelector('.text-fragment, [class*="message-text"], [class*="chat-body"], [data-e2e="chat-message-content"], #message, span:last-child');
+    const author = (authorEl?.textContent || "").trim() || "Viewer";
+    let text = (textEl?.textContent || node.textContent || "").trim();
+    if (authorEl && text.startsWith(author)) {
+      text = text.slice(author.length).replace(/^[:\s]+/, "").trim();
+    }
+    if (!text || text.length > 300) return null;
+    return { author: author.slice(0, 48), text };
+  }
+  function createLiveChatLogger() {
+    let observer = null;
+    let startedAt = 0;
+    let running = false;
+    let messages = [];
+    const seenKeys = /* @__PURE__ */ new Set();
+    function captureNode(node) {
+      if (!running || !node || node.nodeType !== 1) return;
+      const targets = [];
+      for (const sel of CHAT_SELECTORS) {
+        if (node.matches?.(sel)) targets.push(node);
+        const nested = node.querySelectorAll?.(sel);
+        if (nested?.length) {
+          for (const el of nested) targets.push(el);
+        }
+      }
+      for (const el of targets) {
+        const parsed = extractAuthorAndText(el);
+        if (!parsed) continue;
+        const bucket = Math.floor((Date.now() - startedAt) / 2e3);
+        const dedupeKey = `${parsed.author}|${parsed.text}|${bucket}`;
+        if (seenKeys.has(dedupeKey)) continue;
+        seenKeys.add(dedupeKey);
+        if (seenKeys.size > 4e3) seenKeys.clear();
+        messages.push({
+          offsetMs: Math.max(0, Date.now() - startedAt),
+          author: parsed.author,
+          text: parsed.text
+        });
+      }
+    }
+    return {
+      start(startTimeMs = Date.now()) {
+        this.stop();
+        if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
+        startedAt = startTimeMs;
+        messages = [];
+        seenKeys.clear();
+        running = true;
+        try {
+          observer = new MutationObserver((mutations) => {
+            for (const m of mutations) {
+              for (const added of m.addedNodes) captureNode(added);
+            }
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+          const chatDoc = document.querySelector("iframe#chatframe")?.contentDocument;
+          if (chatDoc?.body) {
+            observer.observe(chatDoc.body, { childList: true, subtree: true });
+          }
+        } catch (err) {
+          log2.debug("Chat observer attach skipped", err);
+        }
+      },
+      stop() {
+        running = false;
+        if (observer) {
+          observer.disconnect();
+          observer = null;
+        }
+        const snapshot = messages.slice();
+        messages = [];
+        return snapshot;
+      },
+      getCount() {
+        return messages.length;
+      }
+    };
+  }
+
+  // src/shared/frame_snapper.js
+  var TRACKING_KEYS = /* @__PURE__ */ new Set([
+    "s",
+    "t",
+    "si",
+    "pp",
+    "ref",
+    "ref_src",
+    "ref_url",
+    "feature",
+    "mibextid",
+    "rdt",
+    "share_id",
+    "source",
+    "igsh",
+    "igshid",
+    "fbclid",
+    "gclid",
+    "mc_cid",
+    "mc_eid",
+    "_r",
+    "_t",
+    "sender_device",
+    "sender_web_id"
+  ]);
+  function stripTrackingParams(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || ""));
+      if (!/^https?:$/i.test(u.protocol)) return String(rawUrl || "");
+      const isYouTube = /(?:^|\.)(?:youtube\.com|youtu\.be)$/i.test(u.hostname);
+      const toDelete = [];
+      u.searchParams.forEach((_, key) => {
+        const low = key.toLowerCase();
+        if (isYouTube && low === "t") return;
+        if (low.startsWith("utm_") || TRACKING_KEYS.has(low)) {
+          toDelete.push(key);
+        }
+      });
+      for (const key of toDelete) u.searchParams.delete(key);
+      return u.toString();
+    } catch (err) {
+      return String(rawUrl || "");
+    }
+  }
+  async function snapVideoFrame({ videoEl, platform = "MEDIA", username = "creator", folder = "StreamStudio_Media", sendBg = null }) {
+    if (!videoEl || !(videoEl.videoWidth > 0 && videoEl.videoHeight > 0)) {
+      return { ok: false, error: "No decoded video frame available yet." };
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = videoEl.videoWidth;
+    canvas.height = videoEl.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return { ok: false, error: "Canvas 2D unavailable." };
+    ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+    let blob = null;
+    try {
+      blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    } catch (err) {
+      return { ok: false, error: "Cross-origin video protected frame pixels; try Tab Capture." };
+    }
+    if (!blob) return { ok: false, error: "Frame capture failed (protected CORS video)." };
+    const cleanUser = sanitizeFilename(username || "frame", "frame", 24);
+    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:T]/g, "-").slice(0, 19);
+    const filename = `${sanitizeFilename(platform, "SNAP", 8).toUpperCase()}_${cleanUser}_Snap_${canvas.width}x${canvas.height}_${stamp}.png`;
+    if (typeof sendBg === "function") {
+      await sendBg({ type: "REGISTER_PENDING_DOWNLOAD_FOLDER", fileName: filename, folder });
+    }
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = filename;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 3e4);
+    if (typeof sendBg === "function") {
+      sendBg({
+        type: "RECORD_MEDIA_HISTORY",
+        entry: {
+          filename,
+          folder,
+          platform,
+          username: cleanUser,
+          kind: "photo",
+          bytes: blob.size,
+          sourceUrl: window.location.href
+        }
+      });
+    }
+    return { ok: true, filename, folder, width: canvas.width, height: canvas.height, previewUrl: canvas.toDataURL("image/jpeg", 0.6) };
+  }
+
+  // src/shared/live_recorder.js
+  var log3 = createLogger("live-recorder");
+  var mediaElementAudioCache = /* @__PURE__ */ new WeakMap();
+  function rankVideoCandidates(candidates = []) {
+    return candidates.slice().sort((a, b) => {
+      const aOnScreen = a.visibleArea > 0 ? 1 : 0;
+      const bOnScreen = b.visibleArea > 0 ? 1 : 0;
+      if (aOnScreen !== bOnScreen) return bOnScreen - aOnScreen;
+      if (a.playing !== b.playing) return b.playing ? 1 : -1;
+      return b.visibleArea - a.visibleArea;
+    });
+  }
+  function createDirectCanvasStream(videoEl, preferredAudioTracks = []) {
+    const rawW = Number(videoEl?.videoWidth) || Number(videoEl?.clientWidth) || 720;
+    const rawH = Number(videoEl?.videoHeight) || Number(videoEl?.clientHeight) || 1280;
+    const scale = Math.min(1, 1280 / Math.max(rawW, rawH));
+    const w = Math.max(2, Math.floor(rawW * scale / 2) * 2);
+    const h = Math.max(2, Math.floor(rawH * scale / 2) * 2);
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    try {
+      ctx.drawImage(videoEl, 0, 0, w, h);
+      ctx.getImageData(0, 0, 1, 1);
+    } catch (err) {
+      log3.debug("Direct canvas pixel read blocked (CORS)", err);
+      return null;
+    }
+    let active = true;
+    const drawTimer = setInterval(() => {
+      if (!active || !videoEl || videoEl.paused || videoEl.ended || videoEl.readyState < 2) return;
+      try {
+        ctx.drawImage(videoEl, 0, 0, w, h);
+      } catch (err) {
+        active = false;
+        log3.debug("Canvas frame draw stopped", err);
+      }
+    }, 33);
+    const outStream = canvas.captureStream(30);
+    const audioTracks = Array.isArray(preferredAudioTracks) ? preferredAudioTracks.filter((t) => t && t.readyState === "live") : [];
+    if (audioTracks.length > 0) {
+      audioTracks.forEach((t) => outStream.addTrack(t));
+    } else if (typeof AudioContext !== "undefined" || typeof webkitAudioContext !== "undefined") {
+      try {
+        let cached = mediaElementAudioCache.get(videoEl);
+        if (!cached) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          const audioCtx = new Ctx();
+          const src = audioCtx.createMediaElementSource(videoEl);
+          const dest = audioCtx.createMediaStreamDestination();
+          src.connect(audioCtx.destination);
+          src.connect(dest);
+          cached = { audioCtx, dest };
+          mediaElementAudioCache.set(videoEl, cached);
+        }
+        cached.dest.stream.getAudioTracks().forEach((t) => outStream.addTrack(t));
+      } catch (err) {
+        log3.debug("Canvas WebAudio capture fallback skipped", err);
+      }
+    }
+    return {
+      stream: outStream,
+      cleanup: () => {
+        active = false;
+        clearInterval(drawTimer);
+      }
+    };
+  }
+  function createLiveStreamRecorder({
+    platformCode = "WEB",
+    platformName = "Live Stream",
+    platformFolder = "Web",
+    getPrefs,
+    getUsername,
+    sendBg,
+    onToast,
+    onStateChange
+  }) {
+    const rec = {
+      state: "IDLE",
+      sessionId: null,
+      mediaRecorder: null,
+      activeStream: null,
+      abortController: null,
+      chunks: [],
+      videoEl: null,
+      username: "stream",
+      startTime: 0,
+      pauseStart: 0,
+      pausedTotal: 0,
+      elapsedSec: 0,
+      mimeType: "video/webm",
+      ext: "webm",
+      formatLabel: "WebM",
+      ticker: null,
+      watchdog: null,
+      stallWarnTimer: null,
+      finalizeTimer: null,
+      emptiedTimer: null,
+      isFinalizing: false,
+      emergencySaved: false,
+      lostTicks: 0,
+      stalledSeconds: 0,
+      frozenPlayerSeconds: 0,
+      lastTotalBytes: 0,
+      usedTabCapture: false,
+      directSource: "element",
+      startHref: "",
+      canvasCleanup: null,
+      bookmarks: [],
+      audioLevel: 0,
+      audioCtx: null,
+      analyser: null,
+      analyserData: null
+    };
+    const chatLogger = createLiveChatLogger();
+    function setupAudioAnalyser(stream) {
+      if (rec.audioCtx) {
+        rec.audioCtx.close().catch((err) => log3.debug("AudioContext close skipped", err));
+        rec.audioCtx = null;
+        rec.analyser = null;
+        rec.analyserData = null;
+      }
+      if (typeof AudioContext === "undefined" && typeof webkitAudioContext === "undefined") return;
+      if (!stream || stream.getAudioTracks().length === 0) return;
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new Ctx();
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        src.connect(analyser);
+        rec.audioCtx = ctx;
+        rec.analyser = analyser;
+        rec.analyserData = new Uint8Array(analyser.frequencyBinCount);
+      } catch (err) {
+        log3.debug("Audio VU setup skipped", err);
+      }
+    }
+    function sampleAudioLevel() {
+      if (!rec.analyser || !rec.analyserData) return 0;
+      rec.analyser.getByteFrequencyData(rec.analyserData);
+      let sum = 0;
+      for (let i = 0; i < rec.analyserData.length; i++) sum += rec.analyserData[i];
+      return Math.min(1, sum / rec.analyserData.length / 90);
+    }
+    function getTotalBytes() {
+      return rec.chunks.reduce((acc, c) => acc + (c.size || 0), 0);
+    }
+    function findBestLiveVideo() {
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const scored = Array.from(document.querySelectorAll("video")).filter((v) => v.dataset?.desivdoHiddenFeed !== "1").filter((v) => {
+        const st = window.getComputedStyle(v);
+        return st && st.display !== "none" && st.visibility !== "hidden" && Number(st.opacity || 1) > 0.05;
+      }).map((v) => {
+        const r = v.getBoundingClientRect();
+        const visW = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
+        const visH = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+        const visibleArea = visW * visH;
+        const hasDims = r.width >= 150 && r.height >= 120 || v.videoWidth >= 150 && v.videoHeight >= 120;
+        const playing = !v.paused && !v.ended && v.readyState >= 2 && v.videoWidth > 0;
+        return { v, visibleArea, hasDims, playing };
+      }).filter((item) => item.hasDims || Boolean(item.v.srcObject));
+      if (!scored.length) return null;
+      return rankVideoCandidates(scored)[0].v;
+    }
+    function buildFolder(user) {
+      const p = getPrefs();
+      return buildMediaTargetFolder({
+        baseFolder: p.mediaFolder || "StreamStudio_Media",
+        platformFolder,
+        username: user,
+        subfolderByUser: p.subfolderByUser !== false
+      });
+    }
+    function resetToIdle() {
+      clearInterval(rec.ticker);
+      clearTimeout(rec.watchdog);
+      clearTimeout(rec.stallWarnTimer);
+      clearTimeout(rec.finalizeTimer);
+      clearTimeout(rec.emptiedTimer);
+      rec.ticker = null;
+      rec.watchdog = null;
+      rec.stallWarnTimer = null;
+      rec.finalizeTimer = null;
+      rec.emptiedTimer = null;
+      if (rec.canvasCleanup) {
+        rec.canvasCleanup();
+        rec.canvasCleanup = null;
+      }
+      if (rec.abortController) {
+        rec.abortController.abort();
+        rec.abortController = null;
+      }
+      if (rec.activeStream) {
+        rec.activeStream.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch (err) {
+            log3.debug("Track stop notice", err);
+          }
+        });
+        rec.activeStream = null;
+      }
+      if (rec.sessionId) sendBg({ type: "UNREGISTER_ACTIVE_LIVE", sessionId: rec.sessionId });
+      if (rec.audioCtx) {
+        rec.audioCtx.close().catch((err) => log3.debug("AudioContext cleanup notice", err));
+        rec.audioCtx = null;
+      }
+      rec.analyser = null;
+      rec.analyserData = null;
+      rec.audioLevel = 0;
+      rec.bookmarks = [];
+      chatLogger.stop();
+      rec.state = "IDLE";
+      rec.isFinalizing = false;
+      rec.emergencySaved = false;
+      rec.lostTicks = 0;
+      rec.stalledSeconds = 0;
+      rec.frozenPlayerSeconds = 0;
+      rec.lastTotalBytes = 0;
+      rec.directSource = "element";
+      rec.startHref = "";
+      rec.sessionId = null;
+      rec.mediaRecorder = null;
+      rec.videoEl = null;
+      rec.chunks = [];
+      onStateChange?.(getPublicState());
+    }
+    async function start({ useTabCapture = false } = {}) {
+      if (rec.state !== "IDLE") {
+        log3.warn(`Blocked start because recorder is currently ${rec.state}`);
+        return;
+      }
+      let stream = null;
+      let videoEl = null;
+      let directAudioTracks = [];
+      let directSource = "element";
+      const isTabMode = Boolean(useTabCapture);
+      if (!isTabMode) {
+        videoEl = findBestLiveVideo();
+        if (!videoEl) {
+          onToast("No active video player found on screen. Play the live stream first or use Tab Capture.", "warn", "Tab Capture", () => start({ useTabCapture: true }));
+          return;
+        }
+        try {
+          const cap = typeof videoEl.captureStream === "function" ? videoEl.captureStream() : typeof videoEl.mozCaptureStream === "function" ? videoEl.mozCaptureStream() : null;
+          if (cap) {
+            directAudioTracks = cap.getAudioTracks().filter((t) => t.readyState === "live");
+            const hasLiveVideo = cap.getVideoTracks().some((t) => t.readyState === "live" && !t.muted);
+            if (hasLiveVideo) {
+              stream = cap;
+              directSource = "element";
+            } else {
+              cap.getVideoTracks().forEach((t) => t.stop());
+            }
+          }
+        } catch (err) {
+          log3.debug("video.captureStream unavailable, trying direct canvas capture", err);
+        }
+        if (!stream) {
+          const canvasCap = createDirectCanvasStream(videoEl, directAudioTracks);
+          if (canvasCap?.stream) {
+            stream = canvasCap.stream;
+            rec.canvasCleanup = canvasCap.cleanup;
+            directSource = "canvas";
+          }
+        }
+        if (!stream) {
+          directAudioTracks.forEach((t) => t.stop());
+          onToast("Site blocked direct pixel capture (CORS). Click Tab Capture to record with browser permission.", "warn", "Tab Capture", () => start({ useTabCapture: true }));
+          return;
+        }
+      } else {
+        try {
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: { frameRate: 30 },
+            audio: true,
+            preferCurrentTab: true
+          });
+          if (!videoEl) videoEl = findBestLiveVideo();
+        } catch (err) {
+          onToast(`Capture cancelled: ${err?.message || "Permission required"}`, "warn");
+          return;
+        }
+      }
+      if (!stream || stream.getTracks().length === 0) {
+        onToast("No active video stream tracks available to record.", "warn");
+        return;
+      }
+      const prefs = getPrefs();
+      const hasAudio = stream.getAudioTracks().some((t) => t.readyState === "live");
+      const fmt = resolveRecordingFormat(prefs.videoFormat || "mp4", null, { hasAudio });
+      rec.abortController = new AbortController();
+      rec.activeStream = stream;
+      rec.videoEl = videoEl;
+      rec.usedTabCapture = isTabMode;
+      rec.directSource = directSource;
+      rec.startHref = window.location.href;
+      rec.isFinalizing = false;
+      rec.emergencySaved = false;
+      rec.username = (getUsername?.() || window.location.hostname.replace(/^www\./, "")).trim();
+      rec.sessionId = `ssplive_${platformCode.toLowerCase()}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      rec.mimeType = fmt.mimeType;
+      rec.ext = fmt.ext;
+      rec.formatLabel = fmt.label;
+      rec.chunks = [];
+      rec.bookmarks = [];
+      rec.audioLevel = 0;
+      rec.startTime = Date.now();
+      rec.pausedTotal = 0;
+      rec.elapsedSec = 0;
+      rec.lostTicks = 0;
+      rec.state = "RECORDING";
+      setupAudioAnalyser(stream);
+      if (prefs.enableChatLogger !== false) {
+        chatLogger.start(rec.startTime);
+      }
+      const launch = (useMime, allowRetryDefault = true, targetStream = rec.activeStream) => {
+        clearTimeout(rec.watchdog);
+        clearTimeout(rec.stallWarnTimer);
+        const opts = { videoBitsPerSecond: 35e5 };
+        if (useMime && MediaRecorder.isTypeSupported(useMime)) {
+          opts.mimeType = useMime;
+          rec.mimeType = useMime;
+        }
+        let mr;
+        try {
+          mr = new MediaRecorder(targetStream, opts);
+        } catch (err) {
+          if (allowRetryDefault) {
+            log3.warn(`MediaRecorder failed with ${useMime}, retrying browser default`, err);
+            rec.mimeType = "video/webm";
+            rec.ext = "webm";
+            rec.formatLabel = "WebM";
+            launch("", false, targetStream);
+            return;
+          }
+          log3.error("MediaRecorder initialization failed", err);
+          onToast(`Recorder failed to start: ${err?.message || "Unsupported stream"}`, "error");
+          resetToIdle();
+          return;
+        }
+        rec.mediaRecorder = mr;
+        mr.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) {
+            rec.chunks.push(e.data);
+            clearTimeout(rec.watchdog);
+            clearTimeout(rec.stallWarnTimer);
+            onStateChange?.(getPublicState());
+          }
+        };
+        mr.onerror = (ev) => {
+          log3.error("MediaRecorder runtime error", ev?.error || ev);
+          onToast("Stream encoder error occurred; saving captured buffer.", "warn");
+        };
+        mr.onstop = () => {
+          if (!mr.__recovering) finalize();
+        };
+        try {
+          mr.start(1e3);
+        } catch (startErr) {
+          log3.error("MediaRecorder.start failed", startErr);
+          onToast("Could not start stream recorder. Try Tab Capture button.", "error");
+          resetToIdle();
+          return;
+        }
+        rec.watchdog = setTimeout(() => {
+          if (rec.state !== "RECORDING" || rec.chunks.length > 0 || rec.mediaRecorder !== mr) return;
+          if (!rec.usedTabCapture && rec.directSource === "element" && rec.videoEl) {
+            const fallbackAudio = rec.activeStream ? rec.activeStream.getAudioTracks().filter((t) => t.readyState === "live") : [];
+            const canvasCap = createDirectCanvasStream(rec.videoEl, fallbackAudio);
+            if (canvasCap?.stream) {
+              log3.warn("0-byte element capture detected at 2.2s; upgrading silently to direct Canvas stream");
+              mr.__recovering = true;
+              try {
+                mr.stop();
+              } catch (err) {
+                log3.debug("Watchdog stop notice", err);
+              }
+              if (rec.activeStream) {
+                rec.activeStream.getVideoTracks().forEach((t) => t.stop());
+              }
+              rec.activeStream = canvasCap.stream;
+              rec.canvasCleanup = canvasCap.cleanup;
+              rec.directSource = "canvas";
+              setupAudioAnalyser(canvasCap.stream);
+              rec.ext = "webm";
+              rec.formatLabel = "WebM";
+              launch("video/webm", false, canvasCap.stream);
+              return;
+            }
+          }
+          log3.warn("0-byte stream detected at 2.2s, switching to browser-default WebM");
+          mr.__recovering = true;
+          try {
+            mr.stop();
+          } catch (err) {
+            log3.debug("Watchdog stop notice", err);
+          }
+          rec.ext = "webm";
+          rec.formatLabel = "WebM";
+          launch("", false, targetStream);
+          rec.stallWarnTimer = setTimeout(() => {
+            if (rec.state === "RECORDING" && rec.chunks.length === 0 && !rec.usedTabCapture) {
+              onToast('Direct stream returned 0 B on this player. Click Stop, then use "Tab Capture".', "warn");
+            }
+          }, 3500);
+        }, 2200);
+      };
+      launch(rec.mimeType, true, stream);
+      const sig = rec.abortController.signal;
+      stream.getTracks().forEach((t) => {
+        t.addEventListener("ended", () => {
+          if (rec.state === "RECORDING" || rec.state === "PAUSED") stop("Stream capture ended");
+        }, { once: true, signal: sig });
+      });
+      if (videoEl) {
+        videoEl.addEventListener("ended", () => {
+          if ((rec.state === "RECORDING" || rec.state === "PAUSED") && rec.chunks.length > 0) {
+            setTimeout(() => stop("Live stream ended"), 250);
+          }
+        }, { once: true, signal: sig });
+        videoEl.addEventListener("emptied", () => {
+          if ((rec.state === "RECORDING" || rec.state === "PAUSED") && rec.chunks.length > 0) {
+            clearTimeout(rec.emptiedTimer);
+            rec.emptiedTimer = setTimeout(() => {
+              if ((rec.state === "RECORDING" || rec.state === "PAUSED") && (!videoEl.isConnected || videoEl.readyState === 0)) {
+                stop("Live stream ended");
+              }
+            }, 1200);
+          }
+        }, { signal: sig });
+      }
+      sendBg({
+        type: "REGISTER_ACTIVE_LIVE",
+        sessionId: rec.sessionId,
+        modelName: rec.username,
+        siteName: platformName,
+        startTime: rec.startTime,
+        pageUrl: window.location.href
+      });
+      clearInterval(rec.ticker);
+      rec.ticker = setInterval(() => {
+        if (rec.state !== "RECORDING") return;
+        rec.elapsedSec = Math.max(0, Math.floor((Date.now() - rec.startTime) / 1e3) - rec.pausedTotal);
+        rec.audioLevel = sampleAudioLevel();
+        const totalBytes = getTotalBytes();
+        onStateChange?.(getPublicState());
+        sendBg({
+          type: "UPDATE_ACTIVE_LIVE_PROGRESS",
+          sessionId: rec.sessionId,
+          elapsedSeconds: rec.elapsedSec,
+          bytesRecorded: totalBytes,
+          formattedSize: formatBytes(totalBytes),
+          formattedDuration: formatDuration(rec.elapsedSec),
+          status: rec.state
+        });
+        if (!rec.usedTabCapture && rec.startHref && window.location.href !== rec.startHref && rec.chunks.length > 0) {
+          stop("Switched stream page");
+          return;
+        }
+        if (rec.videoEl && (rec.videoEl.ended || !document.contains(rec.videoEl) || rec.videoEl.readyState === 0 && rec.videoEl.paused)) {
+          rec.lostTicks += 1;
+          if (rec.lostTicks >= 2 && (rec.chunks.length > 0 || !rec.usedTabCapture)) {
+            stop(rec.chunks.length > 0 ? "Live stream ended" : "");
+            return;
+          }
+        } else {
+          rec.lostTicks = 0;
+        }
+        if (!rec.usedTabCapture && rec.chunks.length > 0) {
+          if (totalBytes === rec.lastTotalBytes) rec.stalledSeconds += 1;
+          else rec.stalledSeconds = 0;
+          rec.lastTotalBytes = totalBytes;
+          if (rec.videoEl && (rec.videoEl.paused || rec.videoEl.readyState < 3)) {
+            rec.frozenPlayerSeconds += 1;
+          } else {
+            rec.frozenPlayerSeconds = 0;
+          }
+          if (rec.frozenPlayerSeconds >= 8 || rec.stalledSeconds >= 12) {
+            stop("Live stream ended");
+          }
+        }
+      }, 1e3);
+      onStateChange?.(getPublicState());
+    }
+    function togglePause() {
+      if (!rec.mediaRecorder) return;
+      if (rec.state === "RECORDING") {
+        rec.mediaRecorder.pause();
+        rec.state = "PAUSED";
+        rec.pauseStart = Date.now();
+      } else if (rec.state === "PAUSED") {
+        rec.mediaRecorder.resume();
+        rec.state = "RECORDING";
+        rec.pausedTotal += Math.floor((Date.now() - rec.pauseStart) / 1e3);
+      }
+      sendBg({ type: "UPDATE_ACTIVE_LIVE_PROGRESS", sessionId: rec.sessionId, status: rec.state });
+      onStateChange?.(getPublicState());
+    }
+    function stop(reason = "") {
+      if (rec.state === "IDLE" || rec.state === "SAVING") return;
+      rec.state = "SAVING";
+      clearInterval(rec.ticker);
+      clearTimeout(rec.watchdog);
+      clearTimeout(rec.stallWarnTimer);
+      if (reason) onToast(`${reason}. Saving recording...`, "info");
+      onStateChange?.(getPublicState());
+      clearTimeout(rec.finalizeTimer);
+      rec.finalizeTimer = setTimeout(() => {
+        if (rec.state === "SAVING" && !rec.isFinalizing) {
+          log3.warn("MediaRecorder.onstop timeout reached; forcing finalize");
+          finalize();
+        }
+      }, 1200);
+      if (rec.mediaRecorder && rec.mediaRecorder.state !== "inactive") {
+        try {
+          if (typeof rec.mediaRecorder.requestData === "function") {
+            rec.mediaRecorder.requestData();
+          }
+          rec.mediaRecorder.stop();
+          return;
+        } catch (err) {
+          log3.warn("Live stop fallback triggered", err);
+        }
+      }
+      finalize();
+    }
+    async function finalize() {
+      if (rec.isFinalizing || rec.state === "IDLE") return;
+      rec.isFinalizing = true;
+      clearTimeout(rec.finalizeTimer);
+      const sid = rec.sessionId;
+      const chunks = rec.chunks.slice();
+      const duration = rec.elapsedSec;
+      const username = rec.username;
+      const mime = rec.mimeType || "video/webm";
+      const ext = mime.includes("mp4") ? "mp4" : mime.includes("matroska") ? "mkv" : rec.ext || "webm";
+      const formatLabel = rec.formatLabel || "WebM";
+      const startedAt = rec.startTime || Date.now();
+      const wasDirect = !rec.usedTabCapture;
+      const bookmarksSnapshot = rec.bookmarks.slice();
+      const chatMessages = chatLogger.stop();
+      resetToIdle();
+      if (!chunks.length) {
+        onToast(
+          wasDirect ? 'No frames captured directly. Use the "Tab Capture" button next to Record Live.' : "No recording data captured.",
+          "warn"
+        );
+        return;
+      }
+      let blob = new Blob(chunks, { type: mime });
+      if (mime.includes("webm") && duration > 0 && blob.size > 64) {
+        try {
+          const headBuf = await blob.slice(0, Math.min(8192, blob.size)).arrayBuffer();
+          const patched = patchWebmSeekableDuration(headBuf, duration * 1e3);
+          if (patched.patched) {
+            blob = new Blob([patched.buffer, blob.slice(Math.min(8192, blob.size))], { type: mime });
+          }
+        } catch (err) {
+          log3.debug("WebM duration header patch skipped", err);
+        }
+      }
+      const prefsSnapshot = getPrefs() || {};
+      const folder = buildFolder(username);
+      const fileName = buildDescriptiveFilename({
+        platform: platformCode,
+        username,
+        contentType: "live",
+        mediaKind: "video",
+        postedAt: startedAt,
+        ext,
+        template: prefsSnapshot.filenameTemplate || ""
+      });
+      await sendBg({ type: "REGISTER_PENDING_DOWNLOAD_FOLDER", fileName, folder });
+      sendBg({
+        type: "RECORD_MEDIA_HISTORY",
+        entry: {
+          id: sid,
+          filename: fileName,
+          folder,
+          platform: platformName,
+          username,
+          kind: "live",
+          bytes: blob.size,
+          durationSec: duration,
+          sourceUrl: window.location.href,
+          timestamp: Date.now()
+        }
+      });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = fileName;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 6e4);
+      const meta = {
+        sessionId: sid || `ssplive_${Date.now()}`,
+        modelName: username,
+        title: `${platformName}: ${username}`,
+        siteName: platformName,
+        duration,
+        durationFormatted: formatDuration(duration),
+        mimeType: mime,
+        formatLabel,
+        fileName,
+        fileSize: blob.size,
+        fileSizeFormatted: formatBytes(blob.size),
+        partNumber: 1,
+        targetFolder: folder,
+        timestamp: Date.now(),
+        pageUrl: window.location.href,
+        bookmarks: bookmarksSnapshot,
+        chatCount: chatMessages.length
+      };
+      await sendBg({ type: "CREATE_LIVE_SESSION", sessionId: meta.sessionId, metadata: meta });
+      if (prefsSnapshot.enableChatLogger !== false && chatMessages.length > 0) {
+        const srtText = buildChatSrt(chatMessages);
+        if (srtText) {
+          const srtName = `${fileName.replace(/\.[^.]+$/, "")}_chat.srt`;
+          await sendBg({ type: "REGISTER_PENDING_DOWNLOAD_FOLDER", fileName: srtName, folder });
+          const srtBlob = new Blob([srtText], { type: "text/plain;charset=utf-8" });
+          const srtUrl = URL.createObjectURL(srtBlob);
+          const aSrt = document.createElement("a");
+          aSrt.href = srtUrl;
+          aSrt.download = srtName;
+          aSrt.style.display = "none";
+          document.body.appendChild(aSrt);
+          aSrt.click();
+          aSrt.remove();
+          setTimeout(() => URL.revokeObjectURL(srtUrl), 3e4);
+        }
+      }
+      if (blob.size <= 48 * 1024 * 1024) {
+        const sliceSize = 2 * 1024 * 1024;
+        for (let i = 0; i < Math.ceil(blob.size / sliceSize); i++) {
+          const b64 = await blobToBase64(blob.slice(i * sliceSize, Math.min(blob.size, (i + 1) * sliceSize)));
+          await sendBg({ type: "APPEND_LIVE_BASE64_CHUNK", sessionId: meta.sessionId, chunk: b64 });
+        }
+      }
+      onToast(`Recording saved (${formatBytes(blob.size)})`, "success", "Preview & Trim", () => {
+        sendBg({ type: "OPEN_LIVE_PREVIEW_TAB", sessionId: meta.sessionId });
+      });
+    }
+    function markBookmark(label = "") {
+      if (rec.state !== "RECORDING" && rec.state !== "PAUSED") return null;
+      const sec = rec.elapsedSec;
+      const entry = { sec, label: String(label || `Highlight @ ${formatDuration(sec)}`).slice(0, 64) };
+      rec.bookmarks.push(entry);
+      onStateChange?.(getPublicState());
+      return entry;
+    }
+    async function snapActiveFrame() {
+      const v = rec.videoEl || findBestLiveVideo();
+      const user = rec.username || getUsername?.() || window.location.hostname.replace(/^www\./, "");
+      const res = await snapVideoFrame({
+        videoEl: v,
+        platform: platformCode,
+        username: user,
+        folder: buildFolder(user),
+        sendBg
+      });
+      if (res.ok) {
+        onToast(`HD Frame Saved (${res.width}x${res.height})`, {
+          level: "success",
+          thumbUrl: res.previewUrl,
+          metaText: res.filename,
+          actions: [{ label: "Show Folder", onClick: () => sendBg({ type: "SHOW_LAST_DOWNLOAD_BY_NAME", fileName: res.filename }) }]
+        });
+      } else {
+        onToast(res.error || "Frame snapshot unavailable", "warn");
+      }
+      return res;
+    }
+    function handleBeforeUnload() {
+      if (rec.emergencySaved) return;
+      if ((rec.state === "RECORDING" || rec.state === "PAUSED" || rec.state === "SAVING") && rec.chunks.length > 0) {
+        rec.emergencySaved = true;
+        try {
+          const mime = rec.mimeType || "video/webm";
+          const ext = mime.includes("mp4") ? "mp4" : mime.includes("matroska") ? "mkv" : rec.ext || "webm";
+          const blob = new Blob(rec.chunks, { type: mime });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = buildDescriptiveFilename({
+            platform: platformCode,
+            username: rec.username,
+            contentType: "live",
+            mediaKind: "video",
+            postedAt: rec.startTime || Date.now(),
+            code: "Emergency",
+            ext,
+            template: (getPrefs() || {}).filenameTemplate || ""
+          });
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } catch (err) {
+          log3.warn("Emergency beforeunload save failed", err);
+        }
+      }
+      if (rec.sessionId) sendBg({ type: "UNREGISTER_ACTIVE_LIVE", sessionId: rec.sessionId });
+    }
+    function getPublicState() {
+      const muted = rec.videoEl ? rec.videoEl.muted || rec.videoEl.volume === 0 : false;
+      return {
+        state: rec.state,
+        sessionId: rec.sessionId,
+        elapsedSec: rec.elapsedSec,
+        bytesRecorded: getTotalBytes(),
+        muted,
+        audioLevel: rec.audioLevel,
+        bookmarkCount: rec.bookmarks.length,
+        chatCount: chatLogger.getCount()
+      };
+    }
+    return { start, togglePause, stop, handleBeforeUnload, getPublicState, markBookmark, snapActiveFrame };
+  }
+
+  // src/shared/floating_bar.js
+  var log4 = createLogger("floating-bar");
+  var MINIMIZE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg>';
+  var EXPAND_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+  var posCache = /* @__PURE__ */ new Map();
+  var cachedMinimalDefault = null;
+  var cachedBarSkin = "flat";
+  var cachedSafeBlur = false;
+  function getPosKey() {
+    const host = String(window.location.hostname || "web").toLowerCase().replace(/^www\./, "");
+    return `ssp_bar_pos:${host}`;
+  }
+  function getCollapseKey() {
+    const host = String(window.location.hostname || "web").toLowerCase().replace(/^www\./, "");
+    return `ssp_bar_min:${host}`;
+  }
+  function applyBarSkin(bar, skin) {
+    bar.classList.remove("dig-skin-flat", "dig-skin-stealth", "dig-skin-dot");
+    const safe = ["flat", "stealth", "dot"].includes(skin) ? skin : "flat";
+    bar.classList.add(`dig-skin-${safe}`);
+  }
+  function applyContentSafeBlur(enabled) {
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("ssp-safe-blur", Boolean(enabled));
+    }
+  }
+  function syncRuntimePrefs(s = {}, target = {}) {
+    if (s.socialFolder) target.mediaFolder = s.socialFolder;
+    if (s.socialSubfolderByUser !== void 0) target.subfolderByUser = s.socialSubfolderByUser !== false;
+    if (s.videoFormat) target.videoFormat = s.videoFormat;
+    target.filenameTemplate = s.filenameTemplate || "";
+    target.enableChatLogger = s.enableChatLogger !== false;
+    target.enableWatchlistAlerts = s.enableWatchlistAlerts !== false;
+    target.enableSnapAndCleanLink = s.enableSnapAndCleanLink !== false;
+    target.safeBlurMode = Boolean(s.safeBlurMode);
+    target.barSkin = s.barSkin || "flat";
+    cachedBarSkin = target.barSkin;
+    cachedSafeBlur = target.safeBlurMode;
+    applyContentSafeBlur(target.safeBlurMode);
+    const existingBar = typeof document !== "undefined" ? document.getElementById("desivdoIgFloatingBar") : null;
+    if (existingBar && !existingBar.querySelector("#digLiveTimer")) {
+      applyBarSkin(existingBar, target.barSkin);
+    }
+    return target;
+  }
+  function clampPosition(left, bottom, bar) {
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const rect = bar.getBoundingClientRect();
+    const w = Math.max(80, rect.width || 220);
+    const h = Math.max(36, rect.height || 44);
+    return {
+      left: Math.min(Math.max(8, left), Math.max(8, vw - w - 8)),
+      bottom: Math.min(Math.max(8, bottom), Math.max(8, vh - h - 8))
+    };
+  }
+  function applySavedPosition(bar, pos) {
+    if (!pos || typeof pos.left !== "number" || typeof pos.bottom !== "number") return;
+    const clamped = clampPosition(pos.left, pos.bottom, bar);
+    bar.style.setProperty("left", `${Math.round(clamped.left)}px`, "important");
+    bar.style.setProperty("bottom", `${Math.round(clamped.bottom)}px`, "important");
+    bar.style.setProperty("right", "auto", "important");
+    bar.style.setProperty("top", "auto", "important");
+  }
+  function loadStoredBarState(bar) {
+    const posKey = getPosKey();
+    const colKey = getCollapseKey();
+    if (posCache.has(posKey)) applySavedPosition(bar, posCache.get(posKey));
+    if (typeof chrome === "undefined" || !chrome.storage?.local) return;
+    chrome.storage.local.get([posKey, colKey, "userSettings"], (res) => {
+      if (chrome.runtime?.lastError) return;
+      if (res?.[posKey]) {
+        posCache.set(posKey, res[posKey]);
+        applySavedPosition(bar, res[posKey]);
+      }
+      const minDefault = Boolean(res?.userSettings?.floatingBarMinimal);
+      cachedMinimalDefault = minDefault;
+      cachedBarSkin = res?.userSettings?.barSkin || "flat";
+      cachedSafeBlur = Boolean(res?.userSettings?.safeBlurMode);
+      applyBarSkin(bar, cachedBarSkin);
+      applyContentSafeBlur(cachedSafeBlur);
+      const isCollapsed = res?.[colKey] !== void 0 ? Boolean(res[colKey]) : minDefault || cachedBarSkin === "dot";
+      posCache.set(colKey, isCollapsed);
+      bar.classList.toggle("dig-bar-collapsed", isCollapsed);
+      updateMinButton(bar, isCollapsed);
+    });
+  }
+  function updateMinButton(bar, isCollapsed) {
+    const btn = bar.querySelector(".dig-pill-min");
+    if (!btn) return;
+    btn.title = isCollapsed ? "Expand controls" : "Minimize bar";
+    btn.innerHTML = isCollapsed ? EXPAND_SVG : MINIMIZE_SVG;
+  }
+  function attachFloatingBarEnhancements(bar, { allowMinimize = true, forceExpanded = false } = {}) {
+    if (!bar) return;
+    const posKey = getPosKey();
+    const colKey = getCollapseKey();
+    const initialCollapsed = forceExpanded ? false : posCache.has(colKey) ? Boolean(posCache.get(colKey)) : Boolean(cachedMinimalDefault) || cachedBarSkin === "dot";
+    bar.classList.toggle("dig-bar-collapsed", initialCollapsed);
+    applyBarSkin(bar, forceExpanded ? "flat" : cachedBarSkin);
+    applyContentSafeBlur(cachedSafeBlur);
+    const brand = bar.querySelector(".dig-float-brand");
+    if (brand) {
+      brand.title = "Drag to reposition";
+      brand.style.cursor = "grab";
+    }
+    if (allowMinimize && !bar.querySelector(".dig-pill-min")) {
+      const minBtn = document.createElement("button");
+      minBtn.type = "button";
+      minBtn.className = "dig-pill-btn dig-pill-min";
+      minBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const next = !bar.classList.contains("dig-bar-collapsed");
+        bar.classList.toggle("dig-bar-collapsed", next);
+        posCache.set(colKey, next);
+        updateMinButton(bar, next);
+        if (typeof chrome !== "undefined" && chrome.storage?.local) {
+          chrome.storage.local.set({ [colKey]: next }).catch((err) => log4.debug("Collapse save skipped", err));
+        }
+        requestAnimationFrame(() => applySavedPosition(bar, posCache.get(posKey)));
+      });
+      bar.appendChild(minBtn);
+    }
+    updateMinButton(bar, bar.classList.contains("dig-bar-collapsed"));
+    if (!bar.dataset.sspDragBound) {
+      bar.dataset.sspDragBound = "1";
+      let dragging = false;
+      let moved = false;
+      let startX = 0;
+      let startY = 0;
+      let startLeft = 20;
+      let startBottom = 20;
+      bar.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        if (e.target.closest("button, a, input, select")) return;
+        dragging = true;
+        moved = false;
+        const rect = bar.getBoundingClientRect();
+        startX = e.clientX;
+        startY = e.clientY;
+        startLeft = rect.left;
+        startBottom = (window.innerHeight || 800) - rect.bottom;
+        bar.classList.add("dig-bar-dragging");
+        if (bar.setPointerCapture) bar.setPointerCapture(e.pointerId);
+      });
+      bar.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 5) return;
+        moved = true;
+        const nextPos = clampPosition(startLeft + dx, startBottom - dy, bar);
+        applySavedPosition(bar, nextPos);
+        posCache.set(posKey, nextPos);
+      });
+      const endDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        bar.classList.remove("dig-bar-dragging");
+        if (moved && posCache.has(posKey) && typeof chrome !== "undefined" && chrome.storage?.local) {
+          chrome.storage.local.set({ [posKey]: posCache.get(posKey) }).catch((err) => log4.debug("Pos save skipped", err));
+        }
+      };
+      bar.addEventListener("pointerup", endDrag);
+      bar.addEventListener("pointercancel", endDrag);
+      loadStoredBarState(bar);
+    } else {
+      applySavedPosition(bar, posCache.get(posKey));
+    }
+  }
+  function attachResolutionHoverBadge(btn, container) {
+    if (!btn || !container || btn.dataset.sspResBound) return;
+    btn.dataset.sspResBound = "1";
+    btn.addEventListener("mouseenter", () => {
+      const v = container.querySelector("video");
+      if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+        btn.title = `Ready: ${v.videoWidth}x${v.videoHeight} Video`;
+        btn.dataset.resBadge = `${v.videoHeight}p`;
+        return;
+      }
+      const imgs = Array.from(container.querySelectorAll("img")).filter((im) => im.naturalWidth >= 180);
+      if (imgs.length > 0) {
+        imgs.sort((a, b) => b.naturalWidth * b.naturalHeight - a.naturalWidth * a.naturalHeight);
+        const top = imgs[0];
+        btn.title = `Ready: ${top.naturalWidth}x${top.naturalHeight} Photo`;
+        btn.dataset.resBadge = `${Math.max(top.naturalWidth, top.naturalHeight)}px`;
+      }
+    });
+  }
+  function updateLiveVuMeter(recState) {
+    const tEl = document.getElementById("digLiveTimer");
+    if (tEl) tEl.innerText = formatDuration(recState.elapsedSec);
+    const sEl = document.getElementById("digLiveSize");
+    if (sEl) sEl.innerText = formatBytes(recState.bytesRecorded);
+    const aEl = document.getElementById("digLiveAudio");
+    if (aEl) {
+      aEl.innerText = recState.muted ? "Muted" : "Audio On";
+      aEl.style.color = recState.muted ? "#e5566f" : "#34d399";
+    }
+    const vu = document.getElementById("digLiveVu");
+    if (vu) {
+      const lvl = Number(recState.audioLevel) || 0;
+      const bars = vu.querySelectorAll("i");
+      bars.forEach((b, idx) => {
+        const h = Math.max(3, Math.round(3 + lvl * (idx + 1) * 3.5));
+        b.style.height = `${Math.min(14, h)}px`;
+        b.classList.toggle("silent", recState.muted || lvl < 0.02);
+      });
+    }
+    const mEl = document.getElementById("digLiveMarkBtn");
+    if (mEl && recState.bookmarkCount > 0) {
+      mEl.innerText = `Mark (${recState.bookmarkCount})`;
+    }
+  }
+  function mountActiveRecBar(bar, liveRecorder, { enableSnap = true, onToast = null } = {}) {
+    const recState = liveRecorder.getPublicState();
+    const isPaused = recState.state === "PAUSED";
+    bar.innerHTML = `
+    <span class="dig-live-dot ${isPaused ? "paused" : ""}"></span>
+    <span style="color:${isPaused ? "#e5a93b" : "#f38896"};font-size:11px;font-weight:700;">${isPaused ? "PAUSED" : "REC"}</span>
+    <span class="dig-live-timer" id="digLiveTimer">${formatDuration(recState.elapsedSec)}</span>
+    <span class="dig-live-size" id="digLiveSize">${formatBytes(recState.bytesRecorded)}</span>
+    <span class="dig-live-vu" id="digLiveVu" title="Audio signal meter"><i></i><i></i><i></i><i></i></span>
+    <span class="dig-live-audio" id="digLiveAudio">${recState.muted ? "Muted" : "Audio On"}</span>
+  `;
+    const bMark = document.createElement("button");
+    bMark.type = "button";
+    bMark.id = "digLiveMarkBtn";
+    bMark.className = "dig-pill-btn";
+    bMark.title = "Bookmark highlight timestamp for quick trimming";
+    bMark.textContent = recState.bookmarkCount > 0 ? `Mark (${recState.bookmarkCount})` : "Mark";
+    bMark.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const bm = liveRecorder.markBookmark();
+      if (bm && onToast) onToast(`Highlight marked at ${formatDuration(bm.sec)}`, "success");
+    });
+    bar.appendChild(bMark);
+    if (enableSnap) {
+      const bSnap = document.createElement("button");
+      bSnap.type = "button";
+      bSnap.className = "dig-pill-btn";
+      bSnap.title = "Save HD PNG frame snapshot";
+      bSnap.textContent = "Snap";
+      bSnap.addEventListener("click", (e) => {
+        e.stopPropagation();
+        liveRecorder.snapActiveFrame();
+      });
+      bar.appendChild(bSnap);
+    }
+    const bP = document.createElement("button");
+    bP.type = "button";
+    bP.className = "dig-pill-btn";
+    bP.textContent = isPaused ? "Resume" : "Pause";
+    bP.addEventListener("click", (e) => {
+      e.stopPropagation();
+      liveRecorder.togglePause();
+    });
+    bar.appendChild(bP);
+    const bS = document.createElement("button");
+    bS.type = "button";
+    bS.className = "dig-pill-btn dig-pill-carousel";
+    bS.textContent = "Stop & Save";
+    bS.addEventListener("click", (e) => {
+      e.stopPropagation();
+      liveRecorder.stop("");
+    });
+    bar.appendChild(bS);
+    updateLiveVuMeter(recState);
+  }
+  function appendVideoUtilityButtons(bar, liveRecorder, { enableSnap = true, onToast = null } = {}) {
+    if (!enableSnap) return;
+    if (document.querySelector("video")) {
+      const bSnap = document.createElement("button");
+      bSnap.type = "button";
+      bSnap.className = "dig-pill-btn";
+      bSnap.title = "Save pure HD video frame without site overlay";
+      bSnap.textContent = "Snap";
+      bSnap.addEventListener("click", (e) => {
+        e.stopPropagation();
+        liveRecorder.snapActiveFrame();
+      });
+      bar.appendChild(bSnap);
+    }
+    const bClean = document.createElement("button");
+    bClean.type = "button";
+    bClean.className = "dig-pill-btn";
+    bClean.title = "Copy clean URL without tracking parameters";
+    bClean.textContent = "Clean URL";
+    bClean.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const cleaned = stripTrackingParams(window.location.href);
+      try {
+        await navigator.clipboard.writeText(cleaned);
+        if (onToast) onToast("Copied clean URL without tracking parameters", "success");
+      } catch (err) {
+        if (onToast) onToast(cleaned, "info");
+      }
+    });
+    bar.appendChild(bClean);
+  }
+
+  // src/shared/toast_ui.js
+  var toastTimer = null;
+  function showRichToast(message, levelOrOpts = "info", actionText = "", actionCb = null) {
+    if (typeof document === "undefined") return;
+    let t = document.getElementById("desivdoIgToast");
+    if (!t) {
+      t = document.createElement("div");
+      t.id = "desivdoIgToast";
+      document.body.appendChild(t);
+    }
+    const opts = levelOrOpts && typeof levelOrOpts === "object" ? levelOrOpts : { level: levelOrOpts || "info", actions: actionText && typeof actionCb === "function" ? [{ label: actionText, onClick: actionCb }] : [] };
+    const level = opts.level || "info";
+    t.className = level === "success" ? "success" : "";
+    t.innerHTML = "";
+    if (opts.thumbUrl) {
+      const img = document.createElement("img");
+      img.className = "dig-toast-thumb";
+      img.src = opts.thumbUrl;
+      img.alt = "";
+      t.appendChild(img);
+    }
+    const body = document.createElement("div");
+    body.className = "dig-toast-body";
+    body.innerHTML = `<span class="dig-toast-msg">${escapeHtml(message)}</span>${opts.metaText ? `<span class="dig-toast-meta">${escapeHtml(opts.metaText)}</span>` : ""}`;
+    t.appendChild(body);
+    const actions = Array.isArray(opts.actions) ? opts.actions : [];
+    for (const act of actions) {
+      if (!act?.label || typeof act.onClick !== "function") continue;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "dig-toast-btn";
+      b.innerText = act.label;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        act.onClick();
+      });
+      t.appendChild(b);
+    }
+    t.style.display = "flex";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      if (t) t.style.display = "none";
+    }, actions.length > 0 ? 7e3 : 4200);
+  }
+
+  // src/shared/command_palette.js
+  var PALETTE_CSS = `
+#sspCmdPaletteBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 72px;
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  direction: ltr;
+}
+#sspCmdPalette {
+  width: min(480px, calc(100vw - 28px));
+  background: #111111;
+  border: 1px solid #2c2c2c;
+  border-radius: 16px;
+  overflow: hidden;
+  color: #ffffff;
+}
+#sspCmdInput {
+  width: 100%;
+  padding: 14px 16px;
+  background: #0a0a0a;
+  border: none;
+  border-bottom: 1px solid #222222;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+#sspCmdList {
+  max-height: 310px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ssp-cmd-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 10px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #ffffff;
+  font-family: inherit;
+  cursor: pointer;
+}
+.ssp-cmd-item:hover, .ssp-cmd-item.active {
+  background: #222222;
+}
+.ssp-cmd-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ssp-cmd-main strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.ssp-cmd-main span {
+  font-size: 11px;
+  color: #949494;
+}
+.ssp-cmd-kbd {
+  font-size: 10.5px;
+  color: var(--accent, #34d399);
+  background: #1a1a1a;
+  padding: 2px 7px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+`;
+  function openCommandPalette(getCommands) {
+    const existing = document.getElementById("sspCmdPaletteBackdrop");
+    if (existing) {
+      existing.remove();
+      return;
+    }
+    if (!document.getElementById("sspCmdPaletteStyle")) {
+      const st = document.createElement("style");
+      st.id = "sspCmdPaletteStyle";
+      st.textContent = PALETTE_CSS;
+      document.head.appendChild(st);
+    }
+    const backdrop = document.createElement("div");
+    backdrop.id = "sspCmdPaletteBackdrop";
+    backdrop.innerHTML = `
+    <div id="sspCmdPalette" role="dialog" aria-label="Command palette">
+      <input type="text" id="sspCmdInput" placeholder="Type a command or platform (Ctrl+K)..." autocomplete="off" />
+      <div id="sspCmdList"></div>
+    </div>
+  `;
+    document.body.appendChild(backdrop);
+    const input = backdrop.querySelector("#sspCmdInput");
+    const listEl = backdrop.querySelector("#sspCmdList");
+    const allCommands = typeof getCommands === "function" ? getCommands() || [] : [];
+    let filtered = allCommands.slice();
+    let selectedIdx = 0;
+    const close = () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      backdrop.remove();
+    };
+    function runSelected(cmd) {
+      if (!cmd) return;
+      close();
+      if (typeof cmd.run === "function") cmd.run();
+    }
+    function render() {
+      const q = String(input.value || "").trim().toLowerCase();
+      filtered = allCommands.filter((c) => !q || `${c.title} ${c.subtitle || ""}`.toLowerCase().includes(q));
+      if (selectedIdx >= filtered.length) selectedIdx = Math.max(0, filtered.length - 1);
+      listEl.innerHTML = "";
+      if (!filtered.length) {
+        listEl.innerHTML = '<div style="padding:14px;text-align:center;color:#949494;font-size:12px;">No matching commands</div>';
+        return;
+      }
+      filtered.forEach((cmd, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `ssp-cmd-item ${idx === selectedIdx ? "active" : ""}`;
+        btn.innerHTML = `
+        <span class="ssp-cmd-main">
+          <strong>${escapeHtml(cmd.title)}</strong>
+          ${cmd.subtitle ? `<span>${escapeHtml(cmd.subtitle)}</span>` : ""}
+        </span>
+        ${cmd.shortcut ? `<span class="ssp-cmd-kbd">${escapeHtml(cmd.shortcut)}</span>` : ""}
+      `;
+        btn.addEventListener("click", () => runSelected(cmd));
+        listEl.appendChild(btn);
+      });
+    }
+    function onKeyDown(e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        selectedIdx = Math.min(filtered.length - 1, selectedIdx + 1);
+        render();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        selectedIdx = Math.max(0, selectedIdx - 1);
+        render();
+      } else if (e.key === "Enter" && filtered[selectedIdx]) {
+        e.preventDefault();
+        runSelected(filtered[selectedIdx]);
+      }
+    }
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) close();
+    });
+    input.addEventListener("input", () => {
+      selectedIdx = 0;
+      render();
+    });
+    window.addEventListener("keydown", onKeyDown, true);
+    render();
+    input.focus();
+  }
+  function bindCommandPaletteShortcut(getCommands) {
+    if (typeof window === "undefined" || window.__sspCmdShortcutBound) return;
+    window.__sspCmdShortcutBound = true;
+    window.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey || e.altKey) && e.key.toLowerCase() === "k") {
+        const tag = String(e.target?.tagName || "").toLowerCase();
+        if ((tag === "input" || tag === "textarea" || e.target?.isContentEditable) && !e.shiftKey && !e.altKey) {
+          return;
+        }
+        e.preventDefault();
+        openCommandPalette(getCommands);
+      }
+    });
+  }
+
+  // src/tiktok/media_extractor.js
+  function parseTikTokRoute(pathname) {
+    const path = String(pathname || "/");
+    const userLive = path.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?@([^/]+)\/live(?:\/(\d+))?\/?$/i);
+    if (userLive) return { kind: "live", username: userLive[1], itemId: userLive[2] || "" };
+    if (/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?live(?:\/|$)/i.test(path)) {
+      const idMatch = path.match(/\/live\/(\d+)/i);
+      return { kind: "live", username: "tiktok_live", itemId: idMatch?.[1] || "" };
+    }
+    const photo = path.match(/^\/@([^/]+)\/photo\/(\d+)/i);
+    if (photo) return { kind: "photo", username: photo[1], itemId: photo[2] };
+    const video = path.match(/^\/@([^/]+)\/video\/(\d+)/i);
+    if (video) return { kind: "video", username: video[1], itemId: video[2] };
+    const story = path.match(/^\/@([^/]+)\/story\/(\d+)/i);
+    if (story) return { kind: "story", username: story[1], itemId: story[2] };
+    const profile = path.match(/^\/@([^/]+)\/?$/i);
+    if (profile) return { kind: "profile", username: profile[1], itemId: "" };
+    return { kind: "feed", username: "", itemId: "" };
+  }
+
+  // src/shared/zip_builder.js
+  var CRC_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) {
+        c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+      }
+      table[i] = c >>> 0;
+    }
+    return table;
+  })();
+  function crc32(bytes) {
+    let c = 4294967295;
+    for (let i = 0; i < bytes.length; i++) {
+      c = CRC_TABLE[(c ^ bytes[i]) & 255] ^ c >>> 8;
+    }
+    return (c ^ 4294967295) >>> 0;
+  }
+  function utf8Bytes(str) {
+    return new TextEncoder().encode(String(str || ""));
+  }
+  function buildZipUint8Array(entries = []) {
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+    const now = /* @__PURE__ */ new Date();
+    const dosTime = (now.getHours() & 31) << 11 | (now.getMinutes() & 63) << 5 | now.getSeconds() >> 1 & 31;
+    const dosDate = (Math.max(1980, now.getFullYear()) - 1980 & 127) << 9 | (now.getMonth() + 1 & 15) << 5 | now.getDate() & 31;
+    const usedNames = /* @__PURE__ */ new Set();
+    let fileCount = 0;
+    for (const entry of entries) {
+      if (!entry || !entry.name || !(entry.data instanceof Uint8Array)) continue;
+      let safeName = String(entry.name).replace(/^\/+/, "").replace(/\.\./g, "_");
+      if (usedNames.has(safeName)) {
+        const dot = safeName.lastIndexOf(".");
+        const stem = dot > 0 ? safeName.slice(0, dot) : safeName;
+        const ext = dot > 0 ? safeName.slice(dot) : "";
+        safeName = `${stem}_${fileCount + 1}${ext}`;
+      }
+      usedNames.add(safeName);
+      const nameBytes = utf8Bytes(safeName);
+      const data = entry.data;
+      const sum = crc32(data);
+      const localHeader = new Uint8Array(30 + nameBytes.length);
+      const lv = new DataView(localHeader.buffer);
+      lv.setUint32(0, 67324752, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 2048, true);
+      lv.setUint16(8, 0, true);
+      lv.setUint16(10, dosTime, true);
+      lv.setUint16(12, dosDate, true);
+      lv.setUint32(14, sum, true);
+      lv.setUint32(18, data.length, true);
+      lv.setUint32(22, data.length, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lv.setUint16(28, 0, true);
+      localHeader.set(nameBytes, 30);
+      localParts.push(localHeader, data);
+      const centralHeader = new Uint8Array(46 + nameBytes.length);
+      const cv = new DataView(centralHeader.buffer);
+      cv.setUint32(0, 33639248, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 2048, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, dosTime, true);
+      cv.setUint16(14, dosDate, true);
+      cv.setUint32(16, sum, true);
+      cv.setUint32(20, data.length, true);
+      cv.setUint32(24, data.length, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true);
+      cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true);
+      cv.setUint32(42, offset, true);
+      centralHeader.set(nameBytes, 46);
+      centralParts.push(centralHeader);
+      offset += localHeader.length + data.length;
+      fileCount++;
+    }
+    let centralSize = 0;
+    for (const part of centralParts) centralSize += part.length;
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 101010256, true);
+    ev.setUint16(4, 0, true);
+    ev.setUint16(6, 0, true);
+    ev.setUint16(8, fileCount, true);
+    ev.setUint16(10, fileCount, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, offset, true);
+    ev.setUint16(20, 0, true);
+    const totalLen = offset + centralSize + eocd.length;
+    const out = new Uint8Array(totalLen);
+    let cursor = 0;
+    for (const p of localParts) {
+      out.set(p, cursor);
+      cursor += p.length;
+    }
+    for (const p of centralParts) {
+      out.set(p, cursor);
+      cursor += p.length;
+    }
+    out.set(eocd, cursor);
+    return out;
+  }
+  function buildZipBlob(entries = []) {
+    return new Blob([buildZipUint8Array(entries)], { type: "application/zip" });
+  }
+
+  // src/social/picker_modal.js
+  var DOWNLOAD_SVG = '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>';
+  var CLOSE_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+  var CHECK_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+  function openPickerModal({ title, subtitle, username, typeTag, code, postedAt = 0, items, folderPreview, onDownloadItem, onToast, onShowFile }) {
+    document.getElementById("desivdoIgPickerBackdrop")?.remove();
+    const selectedSet = new Set(items.map((_, i) => i));
+    const backdrop = document.createElement("div");
+    backdrop.id = "desivdoIgPickerBackdrop";
+    backdrop.innerHTML = `
+    <div class="dig-modal">
+      <div class="dig-modal-header">
+        <div class="dig-modal-title-wrap">
+          <div class="dig-float-brand">${DOWNLOAD_SVG}</div>
+          <div>
+            <h3 class="dig-modal-title">${escapeHtml(title)}</h3>
+            <div class="dig-modal-sub">${escapeHtml(subtitle)}</div>
+          </div>
+        </div>
+        <button type="button" class="dig-modal-close" id="digPickerCloseBtn" title="Close">${CLOSE_SVG}</button>
+      </div>
+      <div class="dig-modal-toolbar">
+        <div class="dig-toolbar-group">
+          <button type="button" class="dig-tool-btn" id="digSelectAllBtn">Select All</button>
+          <button type="button" class="dig-tool-btn" id="digSelectNoneBtn">Clear</button>
+          <button type="button" class="dig-tool-btn" id="digSelectPhotosBtn">Photos Only</button>
+          <button type="button" class="dig-tool-btn" id="digSelectVideosBtn">Videos Only</button>
+        </div>
+        <span class="dig-folder-tag">Downloads/${escapeHtml(folderPreview)}</span>
+      </div>
+      <div class="dig-modal-grid" id="digPickerGrid"></div>
+      <div class="dig-modal-footer">
+        <span class="dig-footer-status" id="digFooterStatus">${selectedSet.size} of ${items.length} selected</span>
+        <div class="dig-toolbar-group">
+          <button type="button" class="dig-tool-btn" id="digBatchZipBtn">Save ZIP (${selectedSet.size})</button>
+          <button type="button" class="dig-btn-download-batch" id="digBatchDlBtn">Save Selected (${selectedSet.size})</button>
+        </div>
+      </div>
+    </div>
+  `;
+    document.body.appendChild(backdrop);
+    const grid = backdrop.querySelector("#digPickerGrid");
+    const statusEl = backdrop.querySelector("#digFooterStatus");
+    const batchBtn = backdrop.querySelector("#digBatchDlBtn");
+    const zipBtn = backdrop.querySelector("#digBatchZipBtn");
+    function updateFooter() {
+      const c = selectedSet.size;
+      if (statusEl) statusEl.innerText = `${c} of ${items.length} selected`;
+      if (batchBtn) {
+        batchBtn.disabled = c === 0;
+        batchBtn.innerText = `Save Selected (${c})`;
+      }
+      if (zipBtn) {
+        zipBtn.disabled = c === 0;
+        zipBtn.innerText = `Save ZIP (${c})`;
+      }
+    }
+    function renderGrid() {
+      grid.innerHTML = "";
+      items.forEach((item, idx) => {
+        const isSel = selectedSet.has(idx);
+        const card = document.createElement("div");
+        card.className = `dig-slide-card ${isSel ? "selected" : ""}`;
+        card.innerHTML = `
+        <img class="dig-slide-thumb" src="${escapeHtml(item.thumb || item.url)}" alt="Slide ${idx + 1}" loading="lazy" />
+        <div class="dig-slide-top">
+          <span class="dig-slide-check">${isSel ? CHECK_SVG : ""}</span>
+          <span class="dig-slide-type ${item.kind}">${item.kind === "video" ? "VIDEO" : "PHOTO"}</span>
+        </div>
+        <div class="dig-slide-bottom">
+          <span class="dig-slide-num">Slide #${idx + 1}</span>
+          <button type="button" class="dig-slide-single-dl" title="Save this slide">${DOWNLOAD_SVG}</button>
+        </div>
+      `;
+        card.addEventListener("click", (e) => {
+          if (e.target.closest(".dig-slide-single-dl")) return;
+          if (selectedSet.has(idx)) selectedSet.delete(idx);
+          else selectedSet.add(idx);
+          card.classList.toggle("selected", selectedSet.has(idx));
+          const chk = card.querySelector(".dig-slide-check");
+          if (chk) chk.innerHTML = selectedSet.has(idx) ? CHECK_SVG : "";
+          updateFooter();
+        });
+        card.querySelector(".dig-slide-single-dl")?.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const b = e.currentTarget;
+          b.innerText = "...";
+          const dl = await onDownloadItem(item, { username, typeTag, code, postedAt: item.takenAt || postedAt, totalCount: items.length });
+          b.innerHTML = dl.ok ? CHECK_SVG : "!";
+          if (dl.ok) onToast(`Slide #${idx + 1} saved to ${dl.folder}`, "success");
+        });
+        grid.appendChild(card);
+      });
+      updateFooter();
+    }
+    renderGrid();
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) backdrop.remove();
+    });
+    backdrop.querySelector("#digPickerCloseBtn")?.addEventListener("click", () => backdrop.remove());
+    backdrop.querySelector("#digSelectAllBtn")?.addEventListener("click", () => {
+      items.forEach((_, i) => selectedSet.add(i));
+      renderGrid();
+    });
+    backdrop.querySelector("#digSelectNoneBtn")?.addEventListener("click", () => {
+      selectedSet.clear();
+      renderGrid();
+    });
+    backdrop.querySelector("#digSelectPhotosBtn")?.addEventListener("click", () => {
+      selectedSet.clear();
+      items.forEach((it, i) => {
+        if (it.kind === "image") selectedSet.add(i);
+      });
+      renderGrid();
+    });
+    backdrop.querySelector("#digSelectVideosBtn")?.addEventListener("click", () => {
+      selectedSet.clear();
+      items.forEach((it, i) => {
+        if (it.kind === "video") selectedSet.add(i);
+      });
+      renderGrid();
+    });
+    batchBtn?.addEventListener("click", async () => {
+      const chosen = Array.from(selectedSet).sort((a, b) => a - b);
+      if (!chosen.length) return;
+      batchBtn.disabled = true;
+      let done = 0;
+      let lastFile = "";
+      for (const idx of chosen) {
+        done += 1;
+        batchBtn.innerText = `Saving ${done} of ${chosen.length}...`;
+        if (statusEl) statusEl.innerText = `Saving slide #${idx + 1} (${done}/${chosen.length})...`;
+        const dl = await onDownloadItem(items[idx], { username, typeTag, code, postedAt: items[idx].takenAt || postedAt, totalCount: items.length });
+        if (dl.ok) lastFile = dl.filename;
+        await new Promise((r) => setTimeout(r, 260));
+      }
+      backdrop.remove();
+      onToast(`Saved ${done} files to Downloads/${folderPreview}`, "success", "Show Folder", () => onShowFile(lastFile));
+    });
+    zipBtn?.addEventListener("click", async () => {
+      const chosen = Array.from(selectedSet).sort((a2, b) => a2 - b);
+      if (!chosen.length) return;
+      zipBtn.disabled = true;
+      if (batchBtn) batchBtn.disabled = true;
+      const entries = [];
+      let fetchedCount = 0;
+      for (const idx of chosen) {
+        fetchedCount += 1;
+        zipBtn.innerText = `Packing ${fetchedCount}/${chosen.length}...`;
+        const item = items[idx];
+        const ext = item.kind === "video" ? "mp4" : "jpg";
+        const entryName = `${sanitizeFilename(username || "media", "media", 24)}_${String(idx + 1).padStart(2, "0")}.${ext}`;
+        try {
+          let resp = await fetch(item.url, { credentials: "include" });
+          if (!resp.ok) resp = await fetch(item.url);
+          if (resp.ok) {
+            const buf = await resp.arrayBuffer();
+            entries.push({ name: entryName, data: new Uint8Array(buf) });
+          }
+        } catch (err) {
+          if (statusEl) statusEl.innerText = `Skipped inaccessible slide #${idx + 1}`;
+        }
+      }
+      if (!entries.length) {
+        zipBtn.disabled = false;
+        updateFooter();
+        onToast("Could not pack selected slides into ZIP; try Save Selected instead.", "info");
+        return;
+      }
+      const zipName = `${sanitizeFilename(username || "media", "media", 24)}_${entries.length}items_${Date.now()}.zip`;
+      const zipBlob = buildZipBlob(entries);
+      const zipUrl = URL.createObjectURL(zipBlob);
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        chrome.runtime.sendMessage({ type: "REGISTER_PENDING_DOWNLOAD_FOLDER", fileName: zipName, folder: folderPreview });
+      }
+      const a = document.createElement("a");
+      a.href = zipUrl;
+      a.download = zipName;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(zipUrl), 3e4);
+      backdrop.remove();
+      onToast(`Packed ${entries.length} files into ${zipName}`, "success", "Show Folder", () => onShowFile(zipName));
+    });
+  }
+
+  // src/tiktok/ui_entry.js
+  var log5 = createLogger("tiktok-ui");
+  if (!window.__sspTikTokUiInitialized) {
+    let sendBg = function(msg) {
+      return new Promise((resolve) => {
+        try {
+          chrome.runtime.sendMessage(msg, (resp) => {
+            if (chrome.runtime.lastError) {
+              resolve(null);
+              return;
+            }
+            resolve(resp);
+          });
+        } catch (err) {
+          log5.debug("sendBg skipped", err);
+          resolve(null);
+        }
+      });
+    }, loadPrefs = function() {
+      return new Promise((resolve) => {
+        chrome.storage.local.get(["userSettings"], (res) => {
+          syncRuntimePrefs(res?.userSettings || {}, prefs);
+          resolve(prefs);
+        });
+      });
+    }, requestMain = function(type, payload = {}, timeoutMs = 8e3) {
+      return new Promise((resolve) => {
+        const requestId = `ttreq_${Date.now()}_${reqSeq++}`;
+        const timer = setTimeout(() => {
+          pendingResolvers.delete(requestId);
+          resolve(null);
+        }, timeoutMs);
+        pendingResolvers.set(requestId, (data) => {
+          clearTimeout(timer);
+          pendingResolvers.delete(requestId);
+          resolve(data);
+        });
+        bridge.post(type, { ...payload, requestId });
+      });
+    }, showToast = function(message, level = "info", actionText = "", actionCb = null) {
+      showRichToast(message, level, actionText, actionCb);
+    }, buildTargetFolder = function(username) {
+      return buildMediaTargetFolder({
+        baseFolder: prefs.mediaFolder || "StreamStudio_Media",
+        platformFolder: "TikTok",
+        username,
+        subfolderByUser: prefs.subfolderByUser
+      });
+    }, extractItemIdFromContainer = function(container) {
+      if (container) {
+        const links = container.querySelectorAll('a[href*="/video/"], a[href*="/photo/"], a[href*="/story/"]');
+        for (const a of links) {
+          const m = (a.getAttribute("href") || "").match(/\/(?:video|photo|story)\/(\d{6,})/);
+          if (m?.[1]) return m[1];
+        }
+        const xg = container.querySelector('[id^="xgwrapper-"], video');
+        const idAttr = xg?.id || container.dataset?.itemId || "";
+        const mId = idAttr.match(/(\d{15,22})/);
+        if (mId?.[1]) return mId[1];
+      }
+      return parseTikTokRoute(window.location.pathname).itemId || "";
+    }, extractUsernameFromContainer = function(container) {
+      if (container) {
+        for (const a of container.querySelectorAll('a[href^="/@"]')) {
+          const m = (a.getAttribute("href") || "").match(/^\/@([^/?#]+)/);
+          if (m?.[1]) return m[1];
+        }
+      }
+      return parseTikTokRoute(window.location.pathname).username || "tiktok_user";
+    }, findBestVisibleContainer = function() {
+      const candidates = Array.from(document.querySelectorAll('article, [data-e2e="recommend-list-item-container"], [data-e2e="browse-video"], [data-e2e="detail-video"], div[class*="DivItemContainer"]'));
+      let best = null;
+      let bestScore = 0;
+      const vh = window.innerHeight || 800;
+      for (const el of candidates) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 160 || r.height < 160) continue;
+        const visibleH = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+        if (visibleH > bestScore) {
+          bestScore = visibleH;
+          best = el;
+        }
+      }
+      return best || document.body;
+    }, openTikTokPicker = function(opts) {
+      openPickerModal({
+        ...opts,
+        folderPreview: buildTargetFolder(opts.username),
+        onDownloadItem: downloadTikTokItem,
+        onToast: showToast,
+        onShowFile: (fileName) => sendBg({ type: "SHOW_LAST_DOWNLOAD_BY_NAME", fileName })
+      });
+    }, detectTikTokLiveUsername = function() {
+      const routeUser = parseTikTokRoute(window.location.pathname).username;
+      if (routeUser && routeUser !== "tiktok_live") return routeUser;
+      const domEl = document.querySelector('[data-e2e="live-author-name"], [data-e2e="user-profile-live-name"], [class*="SpanNickname"], [class*="AuthorTitle"] a[href^="/@"]');
+      const txt = (domEl?.getAttribute?.("href")?.match(/^\/@([^/?#]+)/)?.[1] || domEl?.textContent || "").trim();
+      return txt || extractUsernameFromContainer(document.body) || "tiktok_live";
+    }, enhanceTikTokCards = function() {
+      const route = parseTikTokRoute(window.location.pathname);
+      if (route.kind === "live") return;
+      const containers = Array.from(document.querySelectorAll(
+        '[data-e2e="recommend-list-item-container"], [data-e2e="browse-video"], article[data-e2e="recommend-list-item-container"], div[class*="DivVideoWrapper"]'
+      ));
+      for (const container of containers) {
+        if (container.closest("#desivdoIgPickerBackdrop")) continue;
+        const r = container.getBoundingClientRect();
+        if (r.width < 150 || r.height < 150) continue;
+        const itemId = extractItemIdFromContainer(container);
+        const isPhotoMode = Boolean(container.querySelector('[class*="Photo"], .swiper-wrapper, a[href*="/photo/"]'));
+        let bar = container.querySelector(":scope > .dig-post-bar");
+        if (bar && bar.dataset.itemid === itemId && bar.dataset.photo === (isPhotoMode ? "1" : "0")) continue;
+        bar?.remove();
+        if (window.getComputedStyle(container).position === "static") container.style.position = "relative";
+        bar = document.createElement("div");
+        bar.className = "dig-post-bar";
+        bar.dataset.itemid = itemId;
+        bar.dataset.photo = isPhotoMode ? "1" : "0";
+        const btnSingle = document.createElement("button");
+        btnSingle.type = "button";
+        btnSingle.className = "dig-pill-btn";
+        btnSingle.innerHTML = `${DOWNLOAD_SVG2}<span>${isPhotoMode ? "Save Slide" : "Save HD"}</span>`;
+        btnSingle.addEventListener("click", (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          handleTikTokSave(container, itemId, "single", btnSingle);
+        });
+        attachResolutionHoverBadge(btnSingle, container);
+        bar.appendChild(btnSingle);
+        if (isPhotoMode) {
+          const btnAll = document.createElement("button");
+          btnAll.type = "button";
+          btnAll.className = "dig-pill-btn dig-pill-carousel";
+          btnAll.innerHTML = `${STACK_SVG}<span>All Slides</span>`;
+          btnAll.addEventListener("click", (e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            handleTikTokSave(container, itemId, "picker", btnAll);
+          });
+          bar.appendChild(btnAll);
+        }
+        container.appendChild(bar);
+      }
+    }, syncFloatingRouteBar = function() {
+      const route = parseTikTokRoute(window.location.pathname);
+      const recState = liveRecorder.getPublicState();
+      const sig = `${route.kind}:${route.itemId || route.username || ""}:${recState.state}`;
+      const existing = document.getElementById("desivdoIgFloatingBar");
+      if (existing && lastFloatingSignature === sig) {
+        if (recState.state === "RECORDING" || recState.state === "PAUSED") {
+          updateLiveVuMeter(recState);
+        }
+        return;
+      }
+      lastFloatingSignature = sig;
+      existing?.remove();
+      const bar = document.createElement("div");
+      bar.id = "desivdoIgFloatingBar";
+      if (route.kind === "live" || recState.state !== "IDLE") {
+        if (recState.state === "SAVING") {
+          bar.innerHTML = '<span style="color:#ffffff;font-size:12px;font-weight:600;padding:2px 8px;">Saving TikTok Live...</span>';
+        } else if (recState.state === "RECORDING" || recState.state === "PAUSED") {
+          mountActiveRecBar(bar, liveRecorder, { enableSnap: prefs.enableSnapAndCleanLink !== false, onToast: showToast });
+        } else {
+          const brand2 = document.createElement("div");
+          brand2.className = "dig-float-brand";
+          brand2.innerHTML = DOWNLOAD_SVG2;
+          bar.appendChild(brand2);
+          const bStart = document.createElement("button");
+          bStart.type = "button";
+          bStart.className = "dig-pill-btn dig-pill-carousel";
+          bStart.innerHTML = `<span class="dig-live-dot"></span><span>Record Live (@${escapeHtml(route.username || "TikTok")})</span>`;
+          bStart.addEventListener("click", (e) => {
+            e.stopPropagation();
+            liveRecorder.start();
+          });
+          bar.appendChild(bStart);
+          const bTab = document.createElement("button");
+          bTab.type = "button";
+          bTab.className = "dig-pill-btn";
+          bTab.innerHTML = "<span>Tab Capture</span>";
+          bTab.title = "Capture current browser tab video + audio (recommended for protected live streams)";
+          bTab.addEventListener("click", (e) => {
+            e.stopPropagation();
+            liveRecorder.start({ useTabCapture: true });
+          });
+          bar.appendChild(bTab);
+        }
+        document.body.appendChild(bar);
+        attachFloatingBarEnhancements(bar, { allowMinimize: recState.state === "IDLE", forceExpanded: recState.state !== "IDLE" });
+        return;
+      }
+      const brand = document.createElement("div");
+      brand.className = "dig-float-brand";
+      brand.innerHTML = DOWNLOAD_SVG2;
+      bar.appendChild(brand);
+      if (route.kind === "story") {
+        const b1 = document.createElement("button");
+        b1.type = "button";
+        b1.className = "dig-pill-btn";
+        b1.innerHTML = `${DOWNLOAD_SVG2}<span>Save Story</span>`;
+        b1.addEventListener("click", (e) => {
+          e.stopPropagation();
+          handleTikTokStory("single", b1);
+        });
+        bar.appendChild(b1);
+        const b2 = document.createElement("button");
+        b2.type = "button";
+        b2.className = "dig-pill-btn dig-pill-carousel";
+        b2.innerHTML = `${STACK_SVG}<span>All Stories</span>`;
+        b2.addEventListener("click", (e) => {
+          e.stopPropagation();
+          handleTikTokStory("picker", b2);
+        });
+        bar.appendChild(b2);
+      } else if (route.kind === "photo") {
+        const b1 = document.createElement("button");
+        b1.type = "button";
+        b1.className = "dig-pill-btn";
+        b1.innerHTML = `${DOWNLOAD_SVG2}<span>Save Slide</span>`;
+        b1.addEventListener("click", (e) => {
+          e.stopPropagation();
+          handleTikTokSave(findBestVisibleContainer(), route.itemId, "single", b1);
+        });
+        bar.appendChild(b1);
+        const b2 = document.createElement("button");
+        b2.type = "button";
+        b2.className = "dig-pill-btn dig-pill-carousel";
+        b2.innerHTML = `${STACK_SVG}<span>All Slides</span>`;
+        b2.addEventListener("click", (e) => {
+          e.stopPropagation();
+          handleTikTokSave(findBestVisibleContainer(), route.itemId, "picker", b2);
+        });
+        bar.appendChild(b2);
+      } else {
+        const b1 = document.createElement("button");
+        b1.type = "button";
+        b1.className = "dig-pill-btn";
+        b1.innerHTML = `${DOWNLOAD_SVG2}<span>Save TikTok HD</span>`;
+        b1.addEventListener("click", (e) => {
+          e.stopPropagation();
+          handleTikTokSave(findBestVisibleContainer(), route.itemId, "single", b1);
+        });
+        bar.appendChild(b1);
+        const b2 = document.createElement("button");
+        b2.type = "button";
+        b2.className = "dig-pill-btn dig-pill-carousel";
+        b2.innerHTML = `${STACK_SVG}<span>Pick Slides</span>`;
+        b2.addEventListener("click", (e) => {
+          e.stopPropagation();
+          handleTikTokSave(findBestVisibleContainer(), route.itemId, "picker", b2);
+        });
+        bar.appendChild(b2);
+      }
+      appendVideoUtilityButtons(bar, liveRecorder, { enableSnap: prefs.enableSnapAndCleanLink !== false, onToast: showToast });
+      document.body.appendChild(bar);
+      attachFloatingBarEnhancements(bar, { allowMinimize: true, forceExpanded: false });
+    }, handleCurrentRouteAction = function(mode = "single") {
+      const route = parseTikTokRoute(window.location.pathname);
+      const recState = liveRecorder.getPublicState();
+      if (route.kind === "live") {
+        if (recState.state === "IDLE") liveRecorder.start();
+        else liveRecorder.stop("");
+        return;
+      }
+      if (route.kind === "story") {
+        handleTikTokStory(mode);
+        return;
+      }
+      handleTikTokSave(findBestVisibleContainer(), route.itemId, mode);
+    }, scheduleScan = function() {
+      if (scanTimer) return;
+      scanTimer = setTimeout(() => {
+        scanTimer = null;
+        enhanceTikTokCards();
+        syncFloatingRouteBar();
+      }, 400);
+    };
+    window.__sspTikTokUiInitialized = true;
+    const bridge = createWindowBridge("SSP_TIKTOK_BRIDGE", "ISOLATED", "data-ssp-tiktok-nonce");
+    const DOWNLOAD_SVG2 = '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>';
+    const STACK_SVG = '<svg viewBox="0 0 24 24"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9h-4v4h-2v-4H9V9h4V5h2v4h4v2z"/></svg>';
+    let prefs = {
+      mediaFolder: "StreamStudio_Media",
+      subfolderByUser: true,
+      videoFormat: "mp4",
+      filenameTemplate: "",
+      enableChatLogger: true,
+      enableWatchlistAlerts: true,
+      enableSnapAndCleanLink: true,
+      safeBlurMode: false,
+      barSkin: "flat"
+    };
+    let vaultCounts = { itemCount: 0, storyCount: 0 };
+    const pendingResolvers = /* @__PURE__ */ new Map();
+    let reqSeq = 1;
+    let lastFloatingSignature = "";
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !changes.userSettings?.newValue) return;
+      syncRuntimePrefs(changes.userSettings.newValue, prefs);
+      lastFloatingSignature = "";
+      syncFloatingRouteBar();
+    });
+    bridge.onMessage((type, payload) => {
+      if (type === "TT_VAULT_UPDATED") {
+        vaultCounts.itemCount = payload.itemCount || vaultCounts.itemCount;
+        vaultCounts.storyCount = payload.storyCount || vaultCounts.storyCount;
+        return;
+      }
+      if (type === "TT_MEDIA_RESOLVED" && payload.requestId && pendingResolvers.has(payload.requestId)) {
+        pendingResolvers.get(payload.requestId)(payload);
+      }
+    });
+    async function downloadTikTokItem(item, meta) {
+      const folder = buildTargetFolder(meta.username);
+      const filename = buildDescriptiveFilename({
+        platform: "TT",
+        username: meta.username || "tiktok_user",
+        contentType: meta.typeTag || "video",
+        slideIndex: item.index || 0,
+        totalSlides: meta.totalCount || 1,
+        mediaKind: item.kind || "video",
+        postedAt: item.takenAt || meta.postedAt || 0,
+        code: meta.code || item.pk || "",
+        ext: item.kind === "video" ? "mp4" : "jpg",
+        template: prefs.filenameTemplate
+      });
+      try {
+        const r = await fetch(item.url, { credentials: "include" });
+        if (r.ok) {
+          const blob = await r.blob();
+          if (blob && blob.size > 512) {
+            await sendBg({ type: "REGISTER_PENDING_DOWNLOAD_FOLDER", fileName: filename, folder });
+            const blobUrl = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = blobUrl;
+            a.download = filename;
+            a.style.display = "none";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 35e3);
+            return { ok: true, filename, folder };
+          }
+        }
+      } catch (err) {
+        log5.debug("In-page TikTok fetch fallback to downloads API", err);
+      }
+      const res = await sendBg({ type: "DOWNLOAD_MEDIA_DIRECT", url: item.url, folder, filename });
+      if (res?.success) return { ok: true, filename, folder };
+      return { ok: false, error: res?.error || "Download failed", filename, folder };
+    }
+    async function handleTikTokSave(container, itemIdHint = "", actionMode = "single", btnEl = null) {
+      const targetBox = container || findBestVisibleContainer();
+      const itemId = itemIdHint || extractItemIdFromContainer(targetBox);
+      const fallbackUser = extractUsernameFromContainer(targetBox);
+      const origHtml = btnEl ? btnEl.innerHTML : "";
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerText = "Loading...";
+      }
+      try {
+        let rec = null;
+        if (itemId) {
+          const res = await requestMain("TT_CMD_RESOLVE_ITEM", { itemId });
+          if (res?.ok && res.data) rec = res.data;
+        }
+        if (!rec && targetBox) {
+          const vid = targetBox.querySelector("video");
+          const src = vid?.currentSrc || vid?.src || vid?.querySelector("source")?.src || "";
+          if (src && (src.startsWith("http") || src.startsWith("blob:"))) {
+            rec = {
+              id: itemId || String(Date.now()),
+              username: fallbackUser,
+              postType: "video",
+              takenAt: 0,
+              items: [{ index: 0, pk: itemId || String(Date.now()), kind: "video", url: src, thumb: "", takenAt: 0 }]
+            };
+          }
+        }
+        if (!rec?.items?.length) {
+          showToast("Play or scroll onto this TikTok briefly, then click Save HD again.", "warn");
+          return;
+        }
+        const typeTag = rec.items.length > 1 ? "slideshow" : rec.postType || "video";
+        if (actionMode === "picker" && rec.items.length > 1) {
+          openTikTokPicker({
+            title: `TikTok Slideshow: @${rec.username}`,
+            subtitle: `${rec.items.length} slides`,
+            username: rec.username,
+            typeTag,
+            code: rec.id,
+            postedAt: rec.takenAt || 0,
+            items: rec.items
+          });
+          return;
+        }
+        const target = rec.items[0];
+        const dl = await downloadTikTokItem(target, {
+          username: rec.username,
+          typeTag,
+          code: rec.id,
+          postedAt: target.takenAt || rec.takenAt || 0,
+          totalCount: rec.items.length
+        });
+        if (dl.ok) {
+          if (rec.items.length > 1) {
+            showToast(`Saved slide 1/${rec.items.length} to ${dl.folder}`, "success", `Pick Slides (${rec.items.length})`, () => openTikTokPicker({
+              title: `TikTok Slideshow: @${rec.username}`,
+              subtitle: `${rec.items.length} slides`,
+              username: rec.username,
+              typeTag,
+              code: rec.id,
+              postedAt: rec.takenAt || 0,
+              items: rec.items
+            }));
+          } else {
+            showToast(`Saved ${dl.filename}`, "success", "Show File", () => sendBg({ type: "SHOW_LAST_DOWNLOAD_BY_NAME", fileName: dl.filename }));
+          }
+        } else {
+          showToast(`Save failed: ${dl.error || ""}`, "warn");
+        }
+      } finally {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.innerHTML = origHtml;
+        }
+      }
+    }
+    async function handleTikTokStory(actionMode = "single", btnEl = null) {
+      const route = parseTikTokRoute(window.location.pathname);
+      const origHtml = btnEl ? btnEl.innerHTML : "";
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerText = "Loading...";
+      }
+      try {
+        const res = await requestMain("TT_CMD_RESOLVE_STORY", { username: route.username || "" });
+        const pack = res?.data;
+        if (!pack?.items?.length) {
+          await handleTikTokSave(findBestVisibleContainer(), route.itemId, actionMode);
+          return;
+        }
+        if (actionMode === "picker") {
+          openTikTokPicker({
+            title: `TikTok Stories: @${pack.username}`,
+            subtitle: `${pack.items.length} items`,
+            username: pack.username,
+            typeTag: "story",
+            code: pack.username,
+            postedAt: pack.items[0]?.takenAt || 0,
+            items: pack.items
+          });
+          return;
+        }
+        const dl = await downloadTikTokItem(pack.items[0], {
+          username: pack.username,
+          typeTag: "story",
+          code: pack.items[0].pk,
+          postedAt: pack.items[0].takenAt || 0,
+          totalCount: pack.items.length
+        });
+        if (dl.ok) showToast(`Saved ${dl.filename}`, "success", "Show File", () => sendBg({ type: "SHOW_LAST_DOWNLOAD_BY_NAME", fileName: dl.filename }));
+      } finally {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.innerHTML = origHtml;
+        }
+      }
+    }
+    const liveRecorder = createLiveStreamRecorder({
+      platformCode: "TT",
+      platformName: "TikTok Live",
+      platformFolder: "TikTok",
+      getPrefs: () => prefs,
+      getUsername: detectTikTokLiveUsername,
+      sendBg,
+      onToast: showToast,
+      onStateChange: () => {
+        syncFloatingRouteBar();
+      }
+    });
+    bindCommandPaletteShortcut(() => [
+      { id: "save", title: "Save Current TikTok Video / Photo Mode", subtitle: "Download HD watermark-free media", shortcut: "DL", run: () => handleCurrentRouteAction("single") },
+      { id: "pick", title: "Pick Slides & Export ZIP", subtitle: "Choose slideshow photos cleanly", shortcut: "ZIP", run: () => handleCurrentRouteAction("picker") },
+      { id: "rec", title: "Record TikTok Live", subtitle: "Capture active live broadcast", shortcut: "REC", run: () => liveRecorder.start() },
+      { id: "snap", title: "Snap HD Video Frame", subtitle: "Capture raw video PNG frame", shortcut: "PNG", run: () => liveRecorder.snapActiveFrame() }
+    ]);
+    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      const recState = liveRecorder.getPublicState();
+      if (message.type === "SSP_GET_PAGE_STATUS") {
+        sendResponse({
+          success: true,
+          kind: "social",
+          platform: "TikTok",
+          route: parseTikTokRoute(window.location.pathname),
+          postCount: vaultCounts.itemCount,
+          storyTrayCount: vaultCounts.storyCount,
+          liveRecState: recState.state,
+          prefs
+        });
+        return true;
+      }
+      if (message.type === "SSP_TRIGGER_SOCIAL_ACTION") {
+        handleCurrentRouteAction(message.mode || "single");
+        sendResponse({ success: true });
+        return true;
+      }
+      if (message.type === "REMOTE_STOP_LIVE_RECORDING" && (recState.state === "RECORDING" || recState.state === "PAUSED")) {
+        if (!message.sessionId || message.sessionId === recState.sessionId) {
+          liveRecorder.stop("Stopped from Studio Manager");
+          sendResponse({ success: true });
+          return true;
+        }
+      }
+      if (message.type === "REMOTE_PAUSE_RESUME_LIVE_RECORDING" && (recState.state === "RECORDING" || recState.state === "PAUSED")) {
+        if (!message.sessionId || message.sessionId === recState.sessionId) {
+          liveRecorder.togglePause();
+          sendResponse({ success: true, status: recState.state });
+          return true;
+        }
+      }
+    });
+    window.addEventListener("beforeunload", () => liveRecorder.handleBeforeUnload());
+    window.addEventListener("pagehide", () => liveRecorder.handleBeforeUnload());
+    let lastHref = window.location.href;
+    let scanTimer = null;
+    async function init() {
+      await loadPrefs();
+      enhanceTikTokCards();
+      syncFloatingRouteBar();
+      new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
+      setInterval(() => {
+        if (window.location.href !== lastHref) {
+          lastHref = window.location.href;
+          enhanceTikTokCards();
+          syncFloatingRouteBar();
+        }
+      }, 900);
+    }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
+    else init();
+  }
+})();

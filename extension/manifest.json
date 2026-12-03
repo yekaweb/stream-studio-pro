@@ -1,0 +1,228 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_appName__",
+  "version": "2.5.0",
+  "default_locale": "en",
+  "description": "__MSG_appDesc__",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "side_panel": {
+    "default_path": "sidepanel/sidepanel.html"
+  },
+  "permissions": [
+    "downloads",
+    "storage",
+    "unlimitedStorage",
+    "activeTab",
+    "tabs",
+    "scripting",
+    "sidePanel",
+    "alarms",
+    "notifications",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "https://web.whatsapp.com/*",
+    "https://*.instagram.com/*",
+    "https://*.cdninstagram.com/*",
+    "https://*.fbcdn.net/*",
+    "https://*.tiktok.com/*",
+    "https://*.tiktokcdn.com/*",
+    "https://*.tiktokcdn-us.com/*",
+    "https://*.tiktokv.com/*",
+    "https://*.muscdn.com/*",
+    "https://*.x.com/*",
+    "https://*.twitter.com/*",
+    "https://*.twimg.com/*",
+    "https://*.threads.net/*",
+    "https://*.threads.com/*",
+    "https://*.reddit.com/*",
+    "https://*.redd.it/*",
+    "https://*.redditmedia.com/*",
+    "https://*.redgifs.com/*",
+    "https://*.pinterest.com/*",
+    "https://*.pinimg.com/*",
+    "https://*.twitch.tv/*",
+    "https://*.kick.com/*",
+    "https://*.aparat.com/*",
+    "https://web.telegram.org/*",
+    "https://*.rubika.ir/*",
+    "https://*.bale.ai/*",
+    "https://*.eitaa.com/*",
+    "https://*.tinder.com/*",
+    "https://*.gotinder.com/*",
+    "https://*.badoo.com/*",
+    "https://*.badoocdn.com/*",
+    "https://*.trovo.live/*",
+    "https://*.bigo.tv/*",
+    "https://*.bigo.live/*",
+    "https://*.bigovideo.tv/*",
+    "https://*.bigocdn.com/*",
+    "https://*.rumble.com/*",
+    "https://*.rmbl.ws/*",
+    "https://*.sooplive.co.kr/*",
+    "https://*.sooplive.com/*",
+    "https://*.afreecatv.com/*",
+    "https://chzzk.naver.com/*",
+    "https://api.chzzk.naver.com/*",
+    "https://*.pstatic.net/*",
+    "https://*.discord.com/*",
+    "https://cdn.discordapp.com/*",
+    "https://media.discordapp.net/*",
+    "https://steamcommunity.com/*",
+    "https://store.steampowered.com/*",
+    "https://*.steamstatic.com/*",
+    "https://*.steamusercontent.com/*",
+    "https://*.youtube.com/*",
+    "https://youtu.be/*",
+    "https://*.googlevideo.com/*",
+    "https://*.ytimg.com/*",
+    "https://yt3.ggpht.com/*",
+    "https://*.googleusercontent.com/*"
+  ],
+  "background": {
+    "service_worker": "background/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://web.whatsapp.com/*"],
+      "js": ["content/session/session_recorder_main.js"],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://web.whatsapp.com/*"],
+      "js": ["content/session/session_ui_isolated.js"],
+      "css": ["content/session/session_overlay.css"],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://*.instagram.com/*"],
+      "js": ["content/social/social_tap_main.js"],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://*.instagram.com/*"],
+      "js": ["content/social/social_ui_isolated.js"],
+      "css": ["content/social/social_overlay.css"],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://*.tiktok.com/*"],
+      "js": ["content/tiktok/tiktok_tap_main.js"],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://*.tiktok.com/*"],
+      "js": ["content/tiktok/tiktok_ui_isolated.js"],
+      "css": ["content/social/social_overlay.css"],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://*.x.com/*",
+        "https://*.twitter.com/*",
+        "https://*.threads.net/*",
+        "https://*.threads.com/*",
+        "https://*.reddit.com/*",
+        "https://*.pinterest.com/*",
+        "https://*.twitch.tv/*",
+        "https://*.kick.com/*",
+        "https://*.aparat.com/*",
+        "https://web.telegram.org/*",
+        "https://*.rubika.ir/*",
+        "https://*.bale.ai/*",
+        "https://*.eitaa.com/*",
+        "https://*.tinder.com/*",
+        "https://*.badoo.com/*",
+        "https://*.trovo.live/*",
+        "https://*.bigo.tv/*",
+        "https://*.bigo.live/*",
+        "https://*.rumble.com/*",
+        "https://*.sooplive.co.kr/*",
+        "https://*.sooplive.com/*",
+        "https://*.afreecatv.com/*",
+        "https://chzzk.naver.com/*",
+        "https://*.discord.com/*",
+        "https://steamcommunity.com/*",
+        "https://store.steampowered.com/*",
+        "https://*.youtube.com/*",
+        "https://youtu.be/*"
+      ],
+      "js": ["content/platforms/platforms_tap_main.js"],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://*.x.com/*",
+        "https://*.twitter.com/*",
+        "https://*.threads.net/*",
+        "https://*.threads.com/*",
+        "https://*.reddit.com/*",
+        "https://*.pinterest.com/*",
+        "https://*.twitch.tv/*",
+        "https://*.kick.com/*",
+        "https://*.aparat.com/*",
+        "https://web.telegram.org/*",
+        "https://*.rubika.ir/*",
+        "https://*.bale.ai/*",
+        "https://*.eitaa.com/*",
+        "https://*.tinder.com/*",
+        "https://*.badoo.com/*",
+        "https://*.trovo.live/*",
+        "https://*.bigo.tv/*",
+        "https://*.bigo.live/*",
+        "https://*.rumble.com/*",
+        "https://*.sooplive.co.kr/*",
+        "https://*.sooplive.com/*",
+        "https://*.afreecatv.com/*",
+        "https://chzzk.naver.com/*",
+        "https://*.discord.com/*",
+        "https://steamcommunity.com/*",
+        "https://store.steampowered.com/*",
+        "https://*.youtube.com/*",
+        "https://youtu.be/*"
+      ],
+      "js": ["content/platforms/platforms_ui_isolated.js"],
+      "css": ["content/social/social_overlay.css"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    },
+    "default_title": "Stream Studio Pro"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "manager/live_preview.html",
+        "manager/live_preview.css",
+        "manager/live_preview.js",
+        "manager/live_manager.html",
+        "manager/live_manager.css",
+        "manager/live_manager.js",
+        "icons/*"
+      ],
+      "matches": ["https://*/*", "http://*/*"]
+    }
+  ]
+}

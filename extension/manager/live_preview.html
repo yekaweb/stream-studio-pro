@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Recording preview, Stream Studio Pro</title>
+  <link rel="stylesheet" href="live_preview.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 128 128" aria-hidden="true">
+          <rect x="4" y="4" width="120" height="120" rx="28" fill="#161616" stroke="#2c2c2c" stroke-width="2"/>
+          <circle cx="64" cy="35" r="7.5" fill="#e5484d"/>
+          <path d="M45 24 A22 22 0 0 0 45 46" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+          <path d="M83 24 A22 22 0 0 1 83 46" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+          <path d="M33 17 A35 35 0 0 0 33 53" fill="none" stroke="#34d399" stroke-opacity="0.4" stroke-width="5" stroke-linecap="round"/>
+          <path d="M95 17 A35 35 0 0 1 95 53" fill="none" stroke="#34d399" stroke-opacity="0.4" stroke-width="5" stroke-linecap="round"/>
+          <path d="M64 58 V81 M53 71 L64 82 L75 71" fill="none" stroke="#ffffff" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M30 79 V89 A14 14 0 0 0 44 103 H84 A14 14 0 0 0 98 89 V79" fill="none" stroke="#34d399" stroke-width="7.5" stroke-linecap="round"/>
+        </svg>
+        <span class="wordmark">Stream Studio Pro</span>
+      </div>
+      <div class="top-actions">
+        <a class="btn-outline" id="btnBackToLive" href="#" target="_blank">Open source tab</a>
+        <button type="button" class="btn-primary" id="btnShowInFolder">Show in folder</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="canvas">
+    <div class="title-row">
+      <div>
+        <h1 id="modelName">Recorded session</h1>
+        <p class="subtitle" id="siteSubtitle">Saved locally on your computer</p>
+      </div>
+      <button type="button" class="btn-outline" id="btnDownloadAgain">Save copy as</button>
+    </div>
+
+    <main class="layout">
+      <section class="player-shell">
+        <video id="liveVideoPlayer" controls playsinline poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1280 720'%3E%3Crect width='1280' height='720' fill='%23111111'/%3E%3C/svg%3E"></video>
+        <div id="videoLoadingOverlay" class="overlay">
+          <p class="overlay-title">Loading recording preview</p>
+          <p class="overlay-sub">Preparing local video buffer for playback.</p>
+        </div>
+      </section>
+
+      <aside class="side">
+        <div class="card">
+          <h2>File location</h2>
+          <code class="path-code" id="filePathText">Downloads/StreamStudio_Sessions/recording.mp4</code>
+        </div>
+
+        <div class="card">
+          <h2>Details</h2>
+          <div class="detail-list">
+            <div class="detail-row">
+              <span>Duration</span>
+              <strong class="num" id="valDuration">00:00:00</strong>
+            </div>
+            <div class="detail-row">
+              <span>File size</span>
+              <strong class="num" id="valSize">0.0 MB</strong>
+            </div>
+            <div class="detail-row">
+              <span>Format</span>
+              <strong id="valFormat">MP4 (H.264)</strong>
+            </div>
+            <div class="detail-row">
+              <span>Recorded</span>
+              <strong class="num" id="valDate">Not set</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="bookmarksCard" style="display:none;">
+          <h2>Highlight bookmarks</h2>
+          <p class="studio-hint">Click a marker to jump to that moment and set Trim Start.</p>
+          <div id="bookmarksList" class="bm-list"></div>
+        </div>
+
+        <div class="card" id="studioTrimCard">
+          <h2>Local trim and seek studio</h2>
+          <p class="studio-hint">Trim start/end timestamps or repair WebM seek headers directly in your browser.</p>
+          <div class="trim-grid">
+            <label class="trim-field">
+              <span>Start (s)</span>
+              <div class="trim-input-row">
+                <input type="number" id="trimStartInput" class="trim-input num" min="0" step="0.5" value="0" />
+                <button type="button" class="btn-mini" id="btnSetTrimIn">Use current</button>
+              </div>
+            </label>
+            <label class="trim-field">
+              <span>End (s)</span>
+              <div class="trim-input-row">
+                <input type="number" id="trimEndInput" class="trim-input num" min="0" step="0.5" value="0" />
+                <button type="button" class="btn-mini" id="btnSetTrimOut">Use current</button>
+              </div>
+            </label>
+          </div>
+          <div class="studio-actions">
+            <button type="button" class="btn-primary" id="btnTrimClip">Trim and save clip</button>
+            <button type="button" class="btn-outline" id="btnFixSeek">Fix WebM seekbar</button>
+          </div>
+          <p class="studio-status num" id="studioStatus" role="status" aria-live="polite"></p>
+        </div>
+      </aside>
+    </main>
+  </div>
+  <script src="live_preview.js"></script>
+</body>
+</html>

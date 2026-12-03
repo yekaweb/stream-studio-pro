@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Welcome to Stream Studio Pro</title>
+  <link rel="stylesheet" href="welcome.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="hero">
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 128 128" aria-hidden="true">
+          <rect x="4" y="4" width="120" height="120" rx="28" fill="#161616" stroke="#2c2c2c" stroke-width="2"/>
+          <circle cx="64" cy="35" r="7.5" fill="#e5484d"/>
+          <path d="M45 24 A22 22 0 0 0 45 46" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+          <path d="M83 24 A22 22 0 0 1 83 46" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+          <path d="M64 58 V81 M53 71 L64 82 L75 71" fill="none" stroke="#ffffff" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M30 79 V89 A14 14 0 0 0 44 103 H84 A14 14 0 0 0 98 89 V79" fill="none" stroke="#34d399" stroke-width="7.5" stroke-linecap="round"/>
+        </svg>
+        <div>
+          <h1>Stream Studio Pro v2.5.0</h1>
+          <p class="sub">Local live stream recorder, WebRTC session capturer, and HD media downloader.</p>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <button type="button" class="btn-primary" id="btnOpenSidePanelWelcome">Open Side Panel</button>
+        <button type="button" class="btn-outline" id="btnOpenLiveMgrWelcome">Live Studio Manager</button>
+      </div>
+    </header>
+
+    <section class="steps">
+      <article class="step-card">
+        <span class="step-num num">01</span>
+        <h2>Pin &amp; Refresh Open Tabs</h2>
+        <p>Click the Extensions puzzle icon and pin Stream Studio Pro. Refresh any open social or live tab once after installation.</p>
+      </article>
+      <article class="step-card">
+        <span class="step-num num">02</span>
+        <h2>Record Live vs Tab Capture</h2>
+        <p>Use <strong>Record Live</strong> for direct stream capture, or choose <strong>Tab Capture</strong> when a site uses protected MSE video or muted playback.</p>
+      </article>
+      <article class="step-card">
+        <span class="step-num num">03</span>
+        <h2>Drag, Minimize &amp; Export ZIP</h2>
+        <p>Drag the floating bar anywhere on screen, minimize it in Discord or live chats, and bundle slides into ZIP archives directly in Downloads.</p>
+      </article>
+    </section>
+
+    <section class="matrix-sec">
+      <div class="matrix-head">
+        <h2>24 Dedicated Platforms + Universal Mode</h2>
+        <span>100% local processing, zero cloud uploads</span>
+      </div>
+      <div id="welcomePlatformsGrid" class="matrix-grid"></div>
+    </section>
+  </main>
+  <script src="welcome.js"></script>
+</body>
+</html>

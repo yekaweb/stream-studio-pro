@@ -14,6 +14,20 @@ Everything runs **on-device** inside Chrome — **zero external backend servers,
 
 ---
 
+## Featured Showcase · Multi-Stream Capture & Celebrity Media Studio
+
+Record concurrent live broadcasts across **Instagram, YouTube, TikTok, Discord, Twitch, and Kick**, organize creator archives cleanly, bookmark live highlights, log synchronized `.srt` chat transcripts, and trim HD clips locally:
+
+<p align="left">
+  <img src="./docs/images/04_preview_trim_studio.png" alt="Local Preview, Saved Celebrity Media & Trim Studio" width="900" />
+</p>
+
+<p align="left">
+  <img src="./docs/images/03_live_manager.png" alt="Live Studio Manager Multi-Session Dashboard" width="900" />
+</p>
+
+---
+
 ## Table of Contents
 
 - [Core Engineering Highlights](#core-engineering-highlights)

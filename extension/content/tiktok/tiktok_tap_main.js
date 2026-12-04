@@ -310,7 +310,7 @@
       }, 450);
     });
     const scannedScripts = /* @__PURE__ */ new WeakSet();
-    async function resolveItemOnDemand(itemId) {
+    async function resolveItemOnDemand(itemId, itemUrl = "") {
       if (itemId && vault.itemsById.has(itemId)) return vault.itemsById.get(itemId);
       scanSsrState();
       if (itemId && vault.itemsById.has(itemId)) return vault.itemsById.get(itemId);
@@ -327,6 +327,20 @@
           }
         } catch (err) {
           log3.debug("TikTok item detail fallback skipped", err);
+        }
+        if (itemUrl && itemUrl.startsWith("https://www.tiktok.com/")) {
+          try {
+            const res = await fetch(itemUrl, { credentials: "include" });
+            if (res.ok) {
+              const html = await res.text();
+              const doc = new DOMParser().parseFromString(html, "text/html");
+              const uni = doc.getElementById("__UNIVERSAL_DATA_FOR_REHYDRATION__");
+              if (uni?.textContent) vault.tryParseAndScanText(uni.textContent);
+              if (vault.itemsById.has(itemId)) return vault.itemsById.get(itemId);
+            }
+          } catch (err) {
+            log3.debug("TikTok HTML page fallback skipped", err);
+          }
         }
       }
       return null;
@@ -384,7 +398,7 @@
         return;
       }
       if (type === "TT_CMD_RESOLVE_ITEM") {
-        const rec = await resolveItemOnDemand(payload.itemId || "");
+        const rec = await resolveItemOnDemand(payload.itemId || "", payload.itemUrl || "");
         bridge.post("TT_MEDIA_RESOLVED", { requestId: payload.requestId, ok: Boolean(rec), data: rec || null });
         return;
       }

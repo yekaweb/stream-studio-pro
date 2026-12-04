@@ -2409,6 +2409,7 @@
   };
 
   // src/platforms/adapters/youtube.js
+  var log3 = createLogger("youtube");
   var scannedGlobals = /* @__PURE__ */ new WeakSet();
   function upgradeGoogleImageUrl(url) {
     const s = String(url || "").trim();
@@ -2488,14 +2489,62 @@
       const thumbs = Array.isArray(vd.thumbnail?.thumbnails) ? vd.thumbnail.thumbnails : [];
       const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
       const items = [];
+      const seenUrls = /* @__PURE__ */ new Set();
       const formats = Array.isArray(obj.streamingData?.formats) ? obj.streamingData.formats : [];
-      const directMp4s = formats.filter((f) => typeof f?.url === "string" && f.url.startsWith("https://") && /mp4/i.test(String(f.mimeType || ""))).sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0) || (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
-      if (directMp4s[0]) {
+      const adaptive = Array.isArray(obj.streamingData?.adaptiveFormats) ? obj.streamingData.adaptiveFormats : [];
+      const parseFmtMeta = (f, isCombined) => {
+        const mime = String(f?.mimeType || "").toLowerCase();
+        const isAudio = mime.startsWith("audio/");
+        const ext = mime.includes("webm") ? "webm" : isAudio ? "m4a" : "mp4";
+        const qLabel = f.qualityLabel || (f.height ? `${f.height}p` : "");
+        const kbps = f.bitrate ? `${Math.round(Number(f.bitrate) / 1e3)}kbps` : "";
+        const label = isAudio ? `Audio · ${ext.toUpperCase()}${kbps ? ` (${kbps})` : ""}` : `${qLabel || "Video"} · ${ext.toUpperCase()}${isCombined ? " (Video+Audio)" : " (Video Only)"}`;
+        return { isAudio, ext, label };
+      };
+      const directCombined = formats.filter((f) => typeof f?.url === "string" && f.url.startsWith("https://")).sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0) || (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+      for (const f of directCombined) {
+        if (seenUrls.has(f.url)) continue;
+        seenUrls.add(f.url);
+        const { ext, label } = parseFmtMeta(f, true);
         items.push({
-          index: 0,
-          pk: vid,
+          index: items.length,
+          pk: `${vid}_f${f.itag || items.length}`,
           kind: "video",
-          url: directMp4s[0].url,
+          ext,
+          label,
+          url: f.url,
+          thumb: bestThumb,
+          takenAt: 0
+        });
+      }
+      const directAdaptiveVideo = adaptive.filter((f) => typeof f?.url === "string" && f.url.startsWith("https://") && /^video\//i.test(String(f.mimeType || ""))).sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0) || (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+      for (const f of directAdaptiveVideo) {
+        if (seenUrls.has(f.url)) continue;
+        seenUrls.add(f.url);
+        const { ext, label } = parseFmtMeta(f, false);
+        items.push({
+          index: items.length,
+          pk: `${vid}_v${f.itag || items.length}`,
+          kind: "video",
+          ext,
+          label,
+          url: f.url,
+          thumb: bestThumb,
+          takenAt: 0
+        });
+      }
+      const directAdaptiveAudio = adaptive.filter((f) => typeof f?.url === "string" && f.url.startsWith("https://") && /^audio\//i.test(String(f.mimeType || ""))).sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+      for (const f of directAdaptiveAudio.slice(0, 2)) {
+        if (seenUrls.has(f.url)) continue;
+        seenUrls.add(f.url);
+        const { ext, label } = parseFmtMeta(f, false);
+        items.push({
+          index: items.length,
+          pk: `${vid}_a${f.itag || items.length}`,
+          kind: "video",
+          ext,
+          label,
+          url: f.url,
           thumb: bestThumb,
           takenAt: 0
         });
@@ -2505,6 +2554,8 @@
           index: items.length,
           pk: `${vid}_cover`,
           kind: "image",
+          ext: "jpg",
+          label: "Cover · MaxRes JPG",
           url: `https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`,
           thumb: bestThumb,
           takenAt: 0
@@ -2534,7 +2585,7 @@
     hosts: ["youtube.com", "youtu.be"],
     apiPatterns: ["/youtubei/v1/player", "/youtubei/v1/browse", "/youtubei/v1/next"],
     keywords: ["streamingData", "backstagePostRenderer", "videoDetails", "postMultiImageRenderer"],
-    cardSelector: "ytd-backstage-post-thread-renderer, ytd-reel-video-renderer",
+    cardSelector: "ytd-backstage-post-thread-renderer, ytd-reel-video-renderer, ytd-rich-item-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, #movie_player",
     extractRecordsFromJson: extractYouTubeRecordsFromJson,
     scanPageGlobals(ingestJson) {
       if (typeof window === "undefined" || typeof ingestJson !== "function") return;
@@ -2588,6 +2639,11 @@
         const sm = href.match(/\/shorts\/([A-Za-z0-9_-]{6,})/) || href.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
         if (sm?.[1]) return sm[1];
       }
+      if (typeof window !== "undefined" && card.id === "movie_player") {
+        const p = window.location.pathname;
+        const sm = p.match(/\/shorts\/([A-Za-z0-9_-]{6,})/) || window.location.search.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
+        if (sm?.[1]) return sm[1];
+      }
       return "";
     },
     extractUserFromCard(card) {
@@ -2635,6 +2691,31 @@
         takenAt: 0,
         items
       };
+    },
+    async resolveOnDemand(itemId) {
+      const vid = String(itemId || "").trim();
+      if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) return null;
+      try {
+        const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(vid)}`, { credentials: "include" });
+        if (!res.ok) return null;
+        const html = await res.text();
+        const marker = "ytInitialPlayerResponse = ";
+        const idx = html.indexOf(marker);
+        if (idx !== -1) {
+          const start = idx + marker.length;
+          const end = html.indexOf(";<\/script>", start);
+          if (end > start) {
+            const parsed = JSON.parse(html.slice(start, end));
+            const recs = extractYouTubeRecordsFromJson(parsed);
+            const match = recs.find((r) => r.id === vid) || recs[0];
+            if (match?.items?.length) return match;
+          }
+        }
+      } catch (err) {
+        log3.debug("YouTube on-demand resolve skipped", err);
+        return null;
+      }
+      return null;
     }
   };
 
@@ -2674,7 +2755,7 @@
   }
 
   // src/shared/studio_panel.js
-  var log3 = createLogger("studio-panel");
+  var log4 = createLogger("studio-panel");
   var LABELS = {
     format: {
       mp4: "MP4 (H.264)",
@@ -2794,7 +2875,7 @@
               try {
                 host = new URL(tab.url).hostname.replace(/^www\./, "");
               } catch (err) {
-                log3.debug("URL parse fallback", err);
+                log4.debug("URL parse fallback", err);
               }
               const dotEl = document.getElementById("studioDot");
               const titleEl = document.getElementById("studioTitle");
@@ -3128,7 +3209,7 @@
         try {
           host = new URL(cleaned).hostname.replace(/^www\./, "");
         } catch (err) {
-          log3.debug("Drop URL parse skip", err);
+          log4.debug("Drop URL parse skip", err);
         }
         const adapter = resolveAdapterForHost(host);
         out.style.display = "flex";

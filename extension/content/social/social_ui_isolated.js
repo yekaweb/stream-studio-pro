@@ -2181,11 +2181,11 @@ ${author}: ${text}`);
         <img class="dig-slide-thumb" src="${escapeHtml(item.thumb || item.url)}" alt="Slide ${idx + 1}" loading="lazy" />
         <div class="dig-slide-top">
           <span class="dig-slide-check">${isSel ? CHECK_SVG : ""}</span>
-          <span class="dig-slide-type ${item.kind}">${item.kind === "video" ? "VIDEO" : "PHOTO"}</span>
+          <span class="dig-slide-type ${item.kind}">${item.ext === "m4a" ? "AUDIO" : item.kind === "video" ? "VIDEO" : "PHOTO"}</span>
         </div>
         <div class="dig-slide-bottom">
-          <span class="dig-slide-num">Slide #${idx + 1}</span>
-          <button type="button" class="dig-slide-single-dl" title="Save this slide">${DOWNLOAD_SVG}</button>
+          <span class="dig-slide-num">${item.label ? escapeHtml(item.label) : `Slide #${idx + 1}`}</span>
+          <button type="button" class="dig-slide-single-dl" title="Save this item">${DOWNLOAD_SVG}</button>
         </div>
       `;
         card.addEventListener("click", (e) => {
@@ -2420,13 +2420,28 @@ ${author}: ${text}`);
       });
     }, initSocialHoverOverlay = function() {
       initCardHoverOverlay({
-        selector: 'article, div[role="dialog"]',
+        selector: 'article, div[role="dialog"], a[href*="/reel/"], a[href*="/p/"], a[href*="/tv/"]',
         downloadSvg: DOWNLOAD_SVG2,
         stackSvg: STACK_SVG,
         getCardMeta: (container) => {
+          if (container.tagName === "A" && container.closest('article, div[role="dialog"]')) return null;
           if (!container.querySelector('video, img[srcset], img[src*="cdninstagram"], img[src*="fbcdn"]')) return null;
           const shortcode = extractShortcode(container);
           const isCarousel = looksLikeCarousel(container);
+          const isGridTile = container.tagName === "A" || !container.closest('article, div[role="dialog"]');
+          if (isGridTile && container.tagName === "A") {
+            return {
+              itemId: shortcode,
+              isMulti: isCarousel,
+              placement: "bottom-left",
+              singleLabel: "Save HD",
+              singleTitle: "Fetch & download full video/photo without opening",
+              secondaryLabel: "Cover",
+              secondaryMode: "thumb",
+              secondaryTitle: "Download visible cover thumbnail",
+              multiLabel: "All Slides"
+            };
+          }
           return {
             itemId: shortcode,
             isMulti: isCarousel,
@@ -2639,6 +2654,23 @@ ${author}: ${text}`);
         btnEl.innerText = "Loading...";
       }
       try {
+        if (actionMode === "thumb" && container) {
+          const thumbUrl = extractHighestSrcsetImage(container) || container.querySelector("img")?.src || "";
+          if (!thumbUrl) {
+            showToast("No visible cover image found on this card.", "warn");
+            return;
+          }
+          const dl2 = await downloadMediaItem(
+            { index: 0, pk: shortcode || String(Date.now()), kind: "image", url: thumbUrl, thumb: thumbUrl, takenAt: domTime },
+            { username: fallbackUser, typeTag: "cover", code: shortcode || String(Date.now()), postedAt: domTime, totalCount: 1 }
+          );
+          if (dl2.ok) {
+            showToast(`Saved cover ${dl2.filename}`, "success", "Show File", () => sendBg({ type: "SHOW_LAST_DOWNLOAD_BY_NAME", fileName: dl2.filename }));
+          } else {
+            showToast(`Cover save failed: ${dl2.error || ""}`, "warn");
+          }
+          return;
+        }
         let postRec = null;
         if (shortcode) {
           const res = await requestMain("IG_CMD_RESOLVE_POST", { shortcode });

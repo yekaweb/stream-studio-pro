@@ -66,11 +66,11 @@ export function openPickerModal({ title, subtitle, username, typeTag, code, post
         <img class="dig-slide-thumb" src="${escapeHtml(item.thumb || item.url)}" alt="Slide ${idx + 1}" loading="lazy" />
         <div class="dig-slide-top">
           <span class="dig-slide-check">${isSel ? CHECK_SVG : ''}</span>
-          <span class="dig-slide-type ${item.kind}">${item.kind === 'video' ? 'VIDEO' : 'PHOTO'}</span>
+          <span class="dig-slide-type ${item.kind}">${item.ext === 'm4a' ? 'AUDIO' : (item.kind === 'video' ? 'VIDEO' : 'PHOTO')}</span>
         </div>
         <div class="dig-slide-bottom">
-          <span class="dig-slide-num">Slide #${idx + 1}</span>
-          <button type="button" class="dig-slide-single-dl" title="Save this slide">${DOWNLOAD_SVG}</button>
+          <span class="dig-slide-num">${item.label ? escapeHtml(item.label) : `Slide #${idx + 1}`}</span>
+          <button type="button" class="dig-slide-single-dl" title="Save this item">${DOWNLOAD_SVG}</button>
         </div>
       `;
       card.addEventListener('click', (e) => {

@@ -2162,11 +2162,11 @@ ${author}: ${text}`);
         <img class="dig-slide-thumb" src="${escapeHtml(item.thumb || item.url)}" alt="Slide ${idx + 1}" loading="lazy" />
         <div class="dig-slide-top">
           <span class="dig-slide-check">${isSel ? CHECK_SVG : ""}</span>
-          <span class="dig-slide-type ${item.kind}">${item.kind === "video" ? "VIDEO" : "PHOTO"}</span>
+          <span class="dig-slide-type ${item.kind}">${item.ext === "m4a" ? "AUDIO" : item.kind === "video" ? "VIDEO" : "PHOTO"}</span>
         </div>
         <div class="dig-slide-bottom">
-          <span class="dig-slide-num">Slide #${idx + 1}</span>
-          <button type="button" class="dig-slide-single-dl" title="Save this slide">${DOWNLOAD_SVG}</button>
+          <span class="dig-slide-num">${item.label ? escapeHtml(item.label) : `Slide #${idx + 1}`}</span>
+          <button type="button" class="dig-slide-single-dl" title="Save this item">${DOWNLOAD_SVG}</button>
         </div>
       `;
         card.addEventListener("click", (e) => {
@@ -4084,6 +4084,7 @@ ${author}: ${text}`);
   };
 
   // src/platforms/adapters/youtube.js
+  var log6 = createLogger("youtube");
   var scannedGlobals = /* @__PURE__ */ new WeakSet();
   function upgradeGoogleImageUrl(url) {
     const s = String(url || "").trim();
@@ -4163,14 +4164,62 @@ ${author}: ${text}`);
       const thumbs = Array.isArray(vd.thumbnail?.thumbnails) ? vd.thumbnail.thumbnails : [];
       const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
       const items = [];
+      const seenUrls = /* @__PURE__ */ new Set();
       const formats = Array.isArray(obj.streamingData?.formats) ? obj.streamingData.formats : [];
-      const directMp4s = formats.filter((f) => typeof f?.url === "string" && f.url.startsWith("https://") && /mp4/i.test(String(f.mimeType || ""))).sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0) || (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
-      if (directMp4s[0]) {
+      const adaptive = Array.isArray(obj.streamingData?.adaptiveFormats) ? obj.streamingData.adaptiveFormats : [];
+      const parseFmtMeta = (f, isCombined) => {
+        const mime = String(f?.mimeType || "").toLowerCase();
+        const isAudio = mime.startsWith("audio/");
+        const ext = mime.includes("webm") ? "webm" : isAudio ? "m4a" : "mp4";
+        const qLabel = f.qualityLabel || (f.height ? `${f.height}p` : "");
+        const kbps = f.bitrate ? `${Math.round(Number(f.bitrate) / 1e3)}kbps` : "";
+        const label = isAudio ? `Audio · ${ext.toUpperCase()}${kbps ? ` (${kbps})` : ""}` : `${qLabel || "Video"} · ${ext.toUpperCase()}${isCombined ? " (Video+Audio)" : " (Video Only)"}`;
+        return { isAudio, ext, label };
+      };
+      const directCombined = formats.filter((f) => typeof f?.url === "string" && f.url.startsWith("https://")).sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0) || (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+      for (const f of directCombined) {
+        if (seenUrls.has(f.url)) continue;
+        seenUrls.add(f.url);
+        const { ext, label } = parseFmtMeta(f, true);
         items.push({
-          index: 0,
-          pk: vid,
+          index: items.length,
+          pk: `${vid}_f${f.itag || items.length}`,
           kind: "video",
-          url: directMp4s[0].url,
+          ext,
+          label,
+          url: f.url,
+          thumb: bestThumb,
+          takenAt: 0
+        });
+      }
+      const directAdaptiveVideo = adaptive.filter((f) => typeof f?.url === "string" && f.url.startsWith("https://") && /^video\//i.test(String(f.mimeType || ""))).sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0) || (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+      for (const f of directAdaptiveVideo) {
+        if (seenUrls.has(f.url)) continue;
+        seenUrls.add(f.url);
+        const { ext, label } = parseFmtMeta(f, false);
+        items.push({
+          index: items.length,
+          pk: `${vid}_v${f.itag || items.length}`,
+          kind: "video",
+          ext,
+          label,
+          url: f.url,
+          thumb: bestThumb,
+          takenAt: 0
+        });
+      }
+      const directAdaptiveAudio = adaptive.filter((f) => typeof f?.url === "string" && f.url.startsWith("https://") && /^audio\//i.test(String(f.mimeType || ""))).sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+      for (const f of directAdaptiveAudio.slice(0, 2)) {
+        if (seenUrls.has(f.url)) continue;
+        seenUrls.add(f.url);
+        const { ext, label } = parseFmtMeta(f, false);
+        items.push({
+          index: items.length,
+          pk: `${vid}_a${f.itag || items.length}`,
+          kind: "video",
+          ext,
+          label,
+          url: f.url,
           thumb: bestThumb,
           takenAt: 0
         });
@@ -4180,6 +4229,8 @@ ${author}: ${text}`);
           index: items.length,
           pk: `${vid}_cover`,
           kind: "image",
+          ext: "jpg",
+          label: "Cover · MaxRes JPG",
           url: `https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`,
           thumb: bestThumb,
           takenAt: 0
@@ -4209,7 +4260,7 @@ ${author}: ${text}`);
     hosts: ["youtube.com", "youtu.be"],
     apiPatterns: ["/youtubei/v1/player", "/youtubei/v1/browse", "/youtubei/v1/next"],
     keywords: ["streamingData", "backstagePostRenderer", "videoDetails", "postMultiImageRenderer"],
-    cardSelector: "ytd-backstage-post-thread-renderer, ytd-reel-video-renderer",
+    cardSelector: "ytd-backstage-post-thread-renderer, ytd-reel-video-renderer, ytd-rich-item-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, #movie_player",
     extractRecordsFromJson: extractYouTubeRecordsFromJson,
     scanPageGlobals(ingestJson) {
       if (typeof window === "undefined" || typeof ingestJson !== "function") return;
@@ -4263,6 +4314,11 @@ ${author}: ${text}`);
         const sm = href.match(/\/shorts\/([A-Za-z0-9_-]{6,})/) || href.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
         if (sm?.[1]) return sm[1];
       }
+      if (typeof window !== "undefined" && card.id === "movie_player") {
+        const p = window.location.pathname;
+        const sm = p.match(/\/shorts\/([A-Za-z0-9_-]{6,})/) || window.location.search.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
+        if (sm?.[1]) return sm[1];
+      }
       return "";
     },
     extractUserFromCard(card) {
@@ -4310,6 +4366,31 @@ ${author}: ${text}`);
         takenAt: 0,
         items
       };
+    },
+    async resolveOnDemand(itemId) {
+      const vid = String(itemId || "").trim();
+      if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) return null;
+      try {
+        const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(vid)}`, { credentials: "include" });
+        if (!res.ok) return null;
+        const html = await res.text();
+        const marker = "ytInitialPlayerResponse = ";
+        const idx = html.indexOf(marker);
+        if (idx !== -1) {
+          const start = idx + marker.length;
+          const end = html.indexOf(";<\/script>", start);
+          if (end > start) {
+            const parsed = JSON.parse(html.slice(start, end));
+            const recs = extractYouTubeRecordsFromJson(parsed);
+            const match = recs.find((r) => r.id === vid) || recs[0];
+            if (match?.items?.length) return match;
+          }
+        }
+      } catch (err) {
+        log6.debug("YouTube on-demand resolve skipped", err);
+        return null;
+      }
+      return null;
     }
   };
 
@@ -4349,7 +4430,7 @@ ${author}: ${text}`);
   }
 
   // src/platforms/ui_entry.js
-  var log6 = createLogger("platform-ui");
+  var log7 = createLogger("platform-ui");
   var adapter = resolveAdapterForHost(window.location.hostname);
   if (adapter && !window.__sspPlatformUiInitialized) {
     let resolveItemCached = function(itemId, { preferMulti = false } = {}) {
@@ -4400,7 +4481,7 @@ ${author}: ${text}`);
             resolve(resp);
           });
         } catch (err) {
-          log6.debug("sendBg skipped", err);
+          log7.debug("sendBg skipped", err);
           resolve(null);
         }
       });
@@ -4495,6 +4576,19 @@ ${author}: ${text}`);
               singleLabel: "Save HD",
               multiLabel
             };
+          }
+          if (adapter.id === "youtube") {
+            const isBackstage = card.matches?.("ytd-backstage-post-thread-renderer");
+            if (!isBackstage) {
+              return {
+                itemId,
+                isMulti: true,
+                placement: "bottom-left",
+                singleLabel: "Save HD",
+                singleTitle: "Download best available video/cover",
+                multiLabel: "Qualities"
+              };
+            }
           }
           const mediaCount = card.querySelectorAll('img[src*="pbs.twimg.com/media"], img[src*="i.redd.it"], img[src*="preview.redd.it"], gallery-carousel li, ytd-backstage-image-renderer').length;
           return {
@@ -4668,7 +4762,7 @@ ${author}: ${text}`);
           delete btn.dataset.resBadge;
         }
       } catch (err) {
-        log6.debug("Original hover resolve skipped", err);
+        log7.debug("Original hover resolve skipped", err);
         if (!btn.disabled && document.contains(btn)) delete btn.dataset.resBadge;
       } finally {
         if (btn.dataset.resLoading === key) delete btn.dataset.resLoading;
@@ -4712,7 +4806,7 @@ ${author}: ${text}`);
         mediaKind: item.kind || "video",
         postedAt: item.takenAt || meta.postedAt || 0,
         code: meta.code || item.pk || "",
-        ext: item.kind === "video" ? "mp4" : inferImageExt(item.url),
+        ext: item.ext || (item.kind === "video" ? "mp4" : inferImageExt(item.url)),
         template: prefs.filenameTemplate
       });
       const tryBlobDownload = async (targetUrl = item.url, overrideFilename = filename) => {
@@ -4720,7 +4814,7 @@ ${author}: ${text}`);
         try {
           fetchHost = new URL(targetUrl, window.location.href).hostname;
         } catch (err) {
-          log6.debug("URL parse skipped", err);
+          log7.debug("URL parse skipped", err);
         }
         const isCdn = /(^|\.)pinimg\.com$/i.test(fetchHost);
         const r = await fetch(targetUrl, { credentials: isCdn ? "omit" : "include" });
@@ -4767,7 +4861,7 @@ ${author}: ${text}`);
             const resBlob = await tryBlobDownload(cand, candName);
             if (resBlob) return resBlob;
           } catch (err) {
-            log6.debug("Pinterest image probe failed", err);
+            log7.debug("Pinterest image probe failed", err);
           }
         }
       }
@@ -4776,7 +4870,7 @@ ${author}: ${text}`);
           const resBlob = await tryBlobDownload();
           if (resBlob) return resBlob;
         } catch (err) {
-          log6.debug("In-page blob download fell back to downloads API", err);
+          log7.debug("In-page blob download fell back to downloads API", err);
         }
       }
       const res = await sendBg({ type: "DOWNLOAD_MEDIA_DIRECT", url: item.url, folder, filename });
@@ -4785,7 +4879,7 @@ ${author}: ${text}`);
         const resBlob = await tryBlobDownload();
         if (resBlob) return resBlob;
       } catch (err) {
-        log6.warn("Fallback blob fetch failed", err);
+        log7.warn("Fallback blob fetch failed", err);
       }
       if (!res && !chrome.runtime?.id) {
         return { ok: false, error: "Extension was reloaded. Refresh this page and try again.", filename, folder };

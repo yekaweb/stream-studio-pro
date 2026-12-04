@@ -201,9 +201,33 @@ if (!window.__sspTikTokUiInitialized) {
     if (btnEl) { btnEl.disabled = true; btnEl.innerText = 'Loading...'; }
 
     try {
+      const linkHref = targetBox?.querySelector?.('a[href*="/video/"], a[href*="/photo/"]')?.href || '';
+      if (actionMode === 'thumb' && targetBox) {
+        const coverImg = targetBox.querySelector('img[src]')?.src || '';
+        let thumbUrl = coverImg;
+        if (!thumbUrl && itemId) {
+          const res = await requestMain('TT_CMD_RESOLVE_ITEM', { itemId, itemUrl: linkHref });
+          thumbUrl = res?.data?.items?.[0]?.thumb || '';
+        }
+        if (!thumbUrl) {
+          showToast('No visible cover image found on this card.', 'warn');
+          return;
+        }
+        const dl = await downloadTikTokItem(
+          { index: 0, pk: itemId || String(Date.now()), kind: 'image', url: thumbUrl, thumb: thumbUrl, takenAt: 0 },
+          { username: fallbackUser, typeTag: 'cover', code: itemId || String(Date.now()), postedAt: 0, totalCount: 1 }
+        );
+        if (dl.ok) {
+          showToast(`Saved cover ${dl.filename}`, 'success', 'Show File', () => sendBg({ type: 'SHOW_LAST_DOWNLOAD_BY_NAME', fileName: dl.filename }));
+        } else {
+          showToast(`Cover save failed: ${dl.error || ''}`, 'warn');
+        }
+        return;
+      }
+
       let rec = null;
       if (itemId) {
-        const res = await requestMain('TT_CMD_RESOLVE_ITEM', { itemId });
+        const res = await requestMain('TT_CMD_RESOLVE_ITEM', { itemId, itemUrl: linkHref });
         if (res?.ok && res.data) rec = res.data;
       }
 
@@ -333,7 +357,7 @@ if (!window.__sspTikTokUiInitialized) {
 
   function initTikTokHoverOverlay() {
     initCardHoverOverlay({
-      selector: '[data-e2e="recommend-list-item-container"], [data-e2e="browse-video"], [data-e2e="user-post-item"], div[class*="DivItemContainer"], div[class*="DivVideoWrapper"]',
+      selector: '[data-e2e="recommend-list-item-container"], [data-e2e="browse-video"], [data-e2e="user-post-item"], [data-e2e="search_video-item"], [data-e2e="search_top-item"], div[class*="DivItemContainer"], div[class*="DivVideoWrapper"]',
       isEnabled: () => parseTikTokRoute(window.location.pathname).kind !== 'live',
       downloadSvg: DOWNLOAD_SVG,
       stackSvg: STACK_SVG,
@@ -344,7 +368,12 @@ if (!window.__sspTikTokUiInitialized) {
         return {
           itemId,
           isMulti: isPhotoMode,
+          placement: 'bottom-left',
           singleLabel: isPhotoMode ? 'Save Slide' : 'Save HD',
+          singleTitle: 'Fetch & download full TikTok video without opening',
+          secondaryLabel: 'Cover',
+          secondaryMode: 'thumb',
+          secondaryTitle: 'Download visible cover thumbnail',
           multiLabel: 'All Slides'
         };
       },

@@ -228,6 +228,24 @@ if (!window.__sspSocialUiInitialized) {
     if (btnEl) { btnEl.disabled = true; btnEl.innerText = 'Loading...'; }
 
     try {
+      if (actionMode === 'thumb' && container) {
+        const thumbUrl = extractHighestSrcsetImage(container) || container.querySelector('img')?.src || '';
+        if (!thumbUrl) {
+          showToast('No visible cover image found on this card.', 'warn');
+          return;
+        }
+        const dl = await downloadMediaItem(
+          { index: 0, pk: shortcode || String(Date.now()), kind: 'image', url: thumbUrl, thumb: thumbUrl, takenAt: domTime },
+          { username: fallbackUser, typeTag: 'cover', code: shortcode || String(Date.now()), postedAt: domTime, totalCount: 1 }
+        );
+        if (dl.ok) {
+          showToast(`Saved cover ${dl.filename}`, 'success', 'Show File', () => sendBg({ type: 'SHOW_LAST_DOWNLOAD_BY_NAME', fileName: dl.filename }));
+        } else {
+          showToast(`Cover save failed: ${dl.error || ''}`, 'warn');
+        }
+        return;
+      }
+
       let postRec = null;
       if (shortcode) {
         const res = await requestMain('IG_CMD_RESOLVE_POST', { shortcode });
@@ -356,13 +374,28 @@ if (!window.__sspSocialUiInitialized) {
 
   function initSocialHoverOverlay() {
     initCardHoverOverlay({
-      selector: 'article, div[role="dialog"]',
+      selector: 'article, div[role="dialog"], a[href*="/reel/"], a[href*="/p/"], a[href*="/tv/"]',
       downloadSvg: DOWNLOAD_SVG,
       stackSvg: STACK_SVG,
       getCardMeta: (container) => {
+        if (container.tagName === 'A' && container.closest('article, div[role="dialog"]')) return null;
         if (!container.querySelector('video, img[srcset], img[src*="cdninstagram"], img[src*="fbcdn"]')) return null;
         const shortcode = extractShortcode(container);
         const isCarousel = looksLikeCarousel(container);
+        const isGridTile = container.tagName === 'A' || !container.closest('article, div[role="dialog"]');
+        if (isGridTile && container.tagName === 'A') {
+          return {
+            itemId: shortcode,
+            isMulti: isCarousel,
+            placement: 'bottom-left',
+            singleLabel: 'Save HD',
+            singleTitle: 'Fetch & download full video/photo without opening',
+            secondaryLabel: 'Cover',
+            secondaryMode: 'thumb',
+            secondaryTitle: 'Download visible cover thumbnail',
+            multiLabel: 'All Slides'
+          };
+        }
         return {
           itemId: shortcode,
           isMulti: isCarousel,

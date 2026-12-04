@@ -226,7 +226,7 @@ if (adapter && !window.__sspPlatformUiInitialized) {
       mediaKind: item.kind || 'video',
       postedAt: item.takenAt || meta.postedAt || 0,
       code: meta.code || item.pk || '',
-      ext: item.kind === 'video' ? 'mp4' : inferImageExt(item.url),
+      ext: item.ext || (item.kind === 'video' ? 'mp4' : inferImageExt(item.url)),
       template: prefs.filenameTemplate
     });
 
@@ -480,6 +480,19 @@ if (adapter && !window.__sspPlatformUiInitialized) {
             singleLabel: 'Save HD',
             multiLabel
           };
+        }
+        if (adapter.id === 'youtube') {
+          const isBackstage = card.matches?.('ytd-backstage-post-thread-renderer');
+          if (!isBackstage) {
+            return {
+              itemId,
+              isMulti: true,
+              placement: 'bottom-left',
+              singleLabel: 'Save HD',
+              singleTitle: 'Download best available video/cover',
+              multiLabel: 'Qualities'
+            };
+          }
         }
         const mediaCount = card.querySelectorAll('img[src*="pbs.twimg.com/media"], img[src*="i.redd.it"], img[src*="preview.redd.it"], gallery-carousel li, ytd-backstage-image-renderer').length;
         return {

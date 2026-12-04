@@ -45,11 +45,11 @@ if (!window.__sspSocialUiInitialized) {
   let reqSeq = 1;
   let lastFloatingSignature = '';
 
-  function resolvePostCached(shortcode) {
+  function resolvePostCached(shortcode, forceFull = false) {
     if (!shortcode) return Promise.resolve(null);
-    if (igPostCache.has(shortcode)) return Promise.resolve({ ok: true, data: igPostCache.get(shortcode) });
+    if (!forceFull && igPostCache.has(shortcode)) return Promise.resolve({ ok: true, data: igPostCache.get(shortcode) });
     if (igInflightByCode.has(shortcode)) return igInflightByCode.get(shortcode);
-    const p = requestMain('IG_CMD_RESOLVE_POST', { shortcode })
+    const p = requestMain('IG_CMD_RESOLVE_POST', { shortcode, forceFull })
       .then((res) => {
         if (res?.ok && res.data) {
           igPostCache.set(shortcode, res.data);
@@ -450,8 +450,9 @@ if (!window.__sspSocialUiInitialized) {
         const hasVisual = container.querySelector('video, img, [style*="background-image"]') || (container.style?.backgroundImage || '').includes('http');
         if (!hasVisual) return null;
         const shortcode = extractShortcode(container);
+        const hasGridBadge = Boolean(container.querySelector('svg[aria-label*="Clip" i], svg[aria-label*="Reel" i], svg[aria-label*="Video" i], svg[aria-label*="Carousel" i], a[href*="/reel/"]'));
         if (shortcode && !igPostCache.has(shortcode)) {
-          void resolvePostCached(shortcode);
+          void resolvePostCached(shortcode, hasGridBadge);
         }
         const cached = shortcode ? igPostCache.get(shortcode) : null;
         const knownSlides = cached?.items?.length || 0;

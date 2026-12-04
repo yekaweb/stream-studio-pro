@@ -24,6 +24,7 @@ export function createMediaVault(onUpdate) {
       username: (incoming.username && incoming.username !== 'creator') ? incoming.username : existing.username,
       shortcode: incoming.shortcode || existing.shortcode,
       pk: incoming.pk || existing.pk,
+      needsFullFetch: existingBetter ? Boolean(existing.needsFullFetch) : Boolean(incoming.needsFullFetch),
       items: existingBetter ? existing.items : incoming.items
     };
   }

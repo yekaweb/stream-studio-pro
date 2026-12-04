@@ -204,6 +204,9 @@
     else if (node.product_type === "clips" || node.clips_metadata || items[0].kind === "video") {
       postType = node.product_type === "clips" ? "reel" : "video";
     }
+    const isIncompleteVideo = (postType === "reel" || postType === "video" || node.media_type === 2 || node.is_video === true) && items[0]?.kind !== "video";
+    const isIncompleteCarousel = (postType === "carousel" || node.media_type === 8 || Number(node.carousel_media_count) > 1) && items.length <= 1;
+    const needsFullFetch = isIncompleteVideo || isIncompleteCarousel;
     const caption = (node.caption?.text || node.edge_media_to_caption?.edges?.[0]?.node?.text || "").slice(0, 140);
     return {
       shortcode,
@@ -211,6 +214,7 @@
       username: username || "creator",
       userId,
       postType,
+      needsFullFetch,
       caption,
       takenAt: node.taken_at || node.taken_at_timestamp || Date.now() / 1e3,
       items
@@ -279,6 +283,7 @@
         username: incoming.username && incoming.username !== "creator" ? incoming.username : existing.username,
         shortcode: incoming.shortcode || existing.shortcode,
         pk: incoming.pk || existing.pk,
+        needsFullFetch: existingBetter ? Boolean(existing.needsFullFetch) : Boolean(incoming.needsFullFetch),
         items: existingBetter ? existing.items : incoming.items
       };
     }
@@ -425,23 +430,24 @@
       const text = await resp.text();
       return JSON.parse(text.replace(/^for\s*\(;;\);\s*/, ""));
     }
-    async function resolvePostOnDemand(shortcode, mediaIdHint = "") {
-      if (shortcode && vault.postsByShortcode.has(shortcode)) return vault.postsByShortcode.get(shortcode);
-      if (mediaIdHint && vault.postsByPk.has(mediaIdHint)) return vault.postsByPk.get(mediaIdHint);
+    async function resolvePostOnDemand(shortcode, mediaIdHint = "", forceFull = false) {
+      let cached = shortcode && vault.postsByShortcode.get(shortcode) || mediaIdHint && vault.postsByPk.get(mediaIdHint) || null;
+      if (cached && !cached.needsFullFetch && !forceFull) return cached;
       scanSsrScripts();
-      if (shortcode && vault.postsByShortcode.has(shortcode)) return vault.postsByShortcode.get(shortcode);
-      const mediaId = mediaIdHint || shortcodeToMediaId(shortcode);
+      cached = shortcode && vault.postsByShortcode.get(shortcode) || mediaIdHint && vault.postsByPk.get(mediaIdHint) || cached;
+      if (cached && !cached.needsFullFetch && (!forceFull || cached.items?.[0]?.kind === "video" || cached.items?.length > 1)) return cached;
+      const mediaId = mediaIdHint || cached?.pk || shortcodeToMediaId(shortcode);
       if (mediaId) {
         try {
           const json = await apiFetchJson(`https://www.instagram.com/api/v1/media/${mediaId}/info/`);
           vault.scanJsonTree(json);
-          if (shortcode && vault.postsByShortcode.has(shortcode)) return vault.postsByShortcode.get(shortcode);
-          if (vault.postsByPk.has(mediaId)) return vault.postsByPk.get(mediaId);
+          const found = shortcode && vault.postsByShortcode.get(shortcode) || vault.postsByPk.get(mediaId);
+          if (found && !found.needsFullFetch) return found;
           if (Array.isArray(json?.items) && json.items[0]) {
             const rec = normalizePostNode(json.items[0]);
             if (rec) {
               vault.storePostRecord(rec);
-              return rec;
+              return vault.postsByShortcode.get(rec.shortcode) || rec;
             }
           }
         } catch (err) {
@@ -452,12 +458,27 @@
         try {
           const json = await apiFetchJson(`https://www.instagram.com/p/${encodeURIComponent(shortcode)}/?__a=1&__d=dis`);
           vault.scanJsonTree(json);
-          if (vault.postsByShortcode.has(shortcode)) return vault.postsByShortcode.get(shortcode);
+          const found = vault.postsByShortcode.get(shortcode);
+          if (found && !found.needsFullFetch) return found;
         } catch (err) {
           log3.debug("shortcode json fallback skipped", err);
         }
+        try {
+          const htmlResp = await fetch(`https://www.instagram.com/p/${encodeURIComponent(shortcode)}/`, { credentials: "include" });
+          if (htmlResp.ok) {
+            const html = await htmlResp.text();
+            const doc = new DOMParser().parseFromString(html, "text/html");
+            for (const sc of doc.querySelectorAll('script[type="application/json"]')) {
+              if (sc.textContent && sc.textContent.length > 100) vault.tryParseAndScanText(sc.textContent);
+            }
+            const found = vault.postsByShortcode.get(shortcode);
+            if (found) return found;
+          }
+        } catch (err) {
+          log3.debug("shortcode HTML fallback skipped", err);
+        }
       }
-      return null;
+      return shortcode && vault.postsByShortcode.get(shortcode) || cached || null;
     }
     async function resolveStoryOnDemand({ username = "", storyId = "", highlightId = "" }) {
       scanSsrScripts();
@@ -560,7 +581,7 @@
       }
       if (type === "IG_CMD_RESOLVE_POST") {
         try {
-          const rec = await resolvePostOnDemand(payload.shortcode || "", payload.mediaId || "");
+          const rec = await resolvePostOnDemand(payload.shortcode || "", payload.mediaId || "", Boolean(payload.forceFull));
           bridge.post("IG_MEDIA_RESOLVED", { requestId: payload.requestId, ok: Boolean(rec), data: rec || null });
         } catch (err) {
           bridge.post("IG_MEDIA_RESOLVED", { requestId: payload.requestId, ok: false, data: null, error: err?.message });

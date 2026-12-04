@@ -359,6 +359,9 @@
     else if (node.product_type === "clips" || node.clips_metadata || items[0].kind === "video") {
       postType = node.product_type === "clips" ? "reel" : "video";
     }
+    const isIncompleteVideo = (postType === "reel" || postType === "video" || node.media_type === 2 || node.is_video === true) && items[0]?.kind !== "video";
+    const isIncompleteCarousel = (postType === "carousel" || node.media_type === 8 || Number(node.carousel_media_count) > 1) && items.length <= 1;
+    const needsFullFetch = isIncompleteVideo || isIncompleteCarousel;
     const caption = (node.caption?.text || node.edge_media_to_caption?.edges?.[0]?.node?.text || "").slice(0, 140);
     return {
       shortcode,
@@ -366,6 +369,7 @@
       username: username || "creator",
       userId,
       postType,
+      needsFullFetch,
       caption,
       takenAt: node.taken_at || node.taken_at_timestamp || Date.now() / 1e3,
       items

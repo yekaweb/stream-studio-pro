@@ -462,6 +462,7 @@ if (adapter && !window.__sspPlatformUiInitialized) {
             return {
               itemId,
               isMulti,
+              placement: 'bottom-left',
               singleLabel: 'Original HD',
               singleTitle: 'Fetch & download full-size original from Pinterest',
               skipHoverBadge: true,
@@ -472,14 +473,13 @@ if (adapter && !window.__sspPlatformUiInitialized) {
               multiLabel
             };
           }
-          if (isMulti) {
-            return {
-              itemId,
-              isMulti: true,
-              singleLabel: 'Save HD',
-              multiLabel
-            };
-          }
+          return {
+            itemId,
+            isMulti,
+            placement: 'bottom-left',
+            singleLabel: 'Save HD',
+            multiLabel
+          };
         }
         const mediaCount = card.querySelectorAll('img[src*="pbs.twimg.com/media"], img[src*="i.redd.it"], img[src*="preview.redd.it"], gallery-carousel li, ytd-backstage-image-renderer').length;
         return {

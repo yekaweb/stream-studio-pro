@@ -29,10 +29,38 @@
   position: fixed !important;
   z-index: 2147483644 !important;
   display: none !important;
+  flex-wrap: wrap !important;
+  opacity: 0.42 !important;
+  transition: opacity 0.18s ease, transform 0.18s ease !important;
 }
 
 #sspCardHoverBar.dig-post-bar.visible {
   display: inline-flex !important;
+}
+
+#sspCardHoverBar.dig-post-bar:hover,
+#sspCardHoverBar.dig-post-bar:focus-within {
+  opacity: 1 !important;
+}
+
+#sspCardHoverBar .dig-pill-btn {
+  backdrop-filter: blur(10px) saturate(1.25) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.25) !important;
+  background: rgba(14, 18, 24, 0.52) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+}
+
+#sspCardHoverBar:hover .dig-pill-btn {
+  background: rgba(14, 18, 24, 0.94) !important;
+  border-color: rgba(255, 255, 255, 0.36) !important;
+}
+
+#sspCardHoverBar .dig-pill-btn.dig-pill-carousel {
+  background: rgba(255, 255, 255, 0.68) !important;
+}
+
+#sspCardHoverBar:hover .dig-pill-btn.dig-pill-carousel {
+  background: #ffffff !important;
 }
 
 .dig-pill-btn {

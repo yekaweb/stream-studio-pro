@@ -1655,7 +1655,15 @@ ${author}: ${text}`);
         hideOverlay();
         return;
       }
-      const top = Math.max(8, Math.min((window.innerHeight || 800) - 44, r.top + 10));
+      const isBottom = activeMeta?.placement === "bottom-left";
+      if (isBottom) {
+        overlay.style.setProperty("max-width", `${Math.max(150, Math.round(r.width - 56))}px`, "important");
+      } else {
+        overlay.style.removeProperty("max-width");
+      }
+      const barH = overlay.offsetHeight || 34;
+      const rawTop = isBottom ? r.bottom - barH - 12 : r.top + 10;
+      const top = Math.max(8, Math.min((window.innerHeight || 800) - barH - 8, rawTop));
       const left = Math.max(8, Math.min((window.innerWidth || 1280) - 220, r.left + 10));
       overlay.style.setProperty("top", `${Math.round(top)}px`, "important");
       overlay.style.setProperty("left", `${Math.round(left)}px`, "important");

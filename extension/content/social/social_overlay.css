@@ -30,7 +30,8 @@
   z-index: 2147483644 !important;
   display: none !important;
   flex-wrap: wrap !important;
-  opacity: 0.42 !important;
+  gap: 5px !important;
+  opacity: 0.48 !important;
   transition: opacity 0.18s ease, transform 0.18s ease !important;
 }
 
@@ -44,6 +45,8 @@
 }
 
 #sspCardHoverBar .dig-pill-btn {
+  padding: 5px 10px !important;
+  font-size: 11px !important;
   backdrop-filter: blur(10px) saturate(1.25) !important;
   -webkit-backdrop-filter: blur(10px) saturate(1.25) !important;
   background: rgba(14, 18, 24, 0.52) !important;

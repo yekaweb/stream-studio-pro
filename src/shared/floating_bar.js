@@ -390,7 +390,30 @@ export function initCardHoverOverlay({
     hideTimer = setTimeout(() => {
       if (overlay && overlay.matches(':hover')) return;
       hideOverlay();
-    }, 180);
+    }, 320);
+  }
+
+  function getMediaBounds(card) {
+    const cr = card.getBoundingClientRect();
+    const candidates = Array.from(card.querySelectorAll('video, img')).filter((el) => {
+      const er = el.getBoundingClientRect();
+      return er.width >= 120 && er.height >= 100;
+    });
+    if (candidates.length === 0) return cr;
+    candidates.sort((a, b) => {
+      const ar = a.getBoundingClientRect();
+      const br = b.getBoundingClientRect();
+      return (br.width * br.height) - (ar.width * ar.height);
+    });
+    const mr = candidates[0].getBoundingClientRect();
+    return {
+      top: Math.max(cr.top, mr.top),
+      left: Math.max(cr.left, mr.left),
+      right: Math.min(cr.right, mr.right),
+      bottom: Math.min(cr.bottom, mr.bottom),
+      width: Math.min(cr.width, mr.width),
+      height: Math.min(cr.height, mr.height)
+    };
   }
 
   function positionOverlay() {
@@ -404,15 +427,16 @@ export function initCardHoverOverlay({
       return;
     }
     const isBottom = activeMeta?.placement === 'bottom-left';
+    const box = isBottom ? getMediaBounds(activeCard) : r;
     if (isBottom) {
-      overlay.style.setProperty('max-width', `${Math.max(150, Math.round(r.width - 56))}px`, 'important');
+      overlay.style.setProperty('max-width', `${Math.max(150, Math.round(box.width - 54))}px`, 'important');
     } else {
       overlay.style.removeProperty('max-width');
     }
-    const barH = overlay.offsetHeight || 34;
-    const rawTop = isBottom ? (r.bottom - barH - 12) : (r.top + 10);
+    const barH = overlay.offsetHeight || 32;
+    const rawTop = isBottom ? (box.bottom - barH - 14) : (box.top + 10);
     const top = Math.max(8, Math.min((window.innerHeight || 800) - barH - 8, rawTop));
-    const left = Math.max(8, Math.min((window.innerWidth || 1280) - 220, r.left + 10));
+    const left = Math.max(8, Math.min((window.innerWidth || 1280) - 220, box.left + 10));
     overlay.style.setProperty('top', `${Math.round(top)}px`, 'important');
     overlay.style.setProperty('left', `${Math.round(left)}px`, 'important');
     overlay.style.setProperty('right', 'auto', 'important');
@@ -441,7 +465,9 @@ export function initCardHoverOverlay({
       if (typeof meta.onSingleHover === 'function') {
         bSingle.addEventListener('mouseenter', () => {
           if (!bSingle.disabled) {
-            void Promise.resolve(meta.onSingleHover(bSingle, card, meta.itemId));
+            void Promise.resolve(meta.onSingleHover(bSingle, card, meta.itemId)).finally(() => {
+              requestAnimationFrame(positionOverlay);
+            });
           }
         });
       } else if (!meta.skipHoverBadge) {

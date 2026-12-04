@@ -224,7 +224,10 @@ if (adapter && !window.__sspPlatformUiInitialized) {
     });
 
     const tryBlobDownload = async (targetUrl = item.url, overrideFilename = filename) => {
-      const r = await fetch(targetUrl, { credentials: 'include' });
+      let fetchHost = '';
+      try { fetchHost = new URL(targetUrl, window.location.href).hostname; } catch (err) { log.debug('URL parse skipped', err); }
+      const isCdn = /(^|\.)pinimg\.com$/i.test(fetchHost);
+      const r = await fetch(targetUrl, { credentials: isCdn ? 'omit' : 'include' });
       if (!r.ok) return null;
       const ct = (r.headers.get('content-type') || '').toLowerCase();
       if (ct.includes('xml') || ct.includes('html') || ct.includes('text/plain')) return null;
@@ -287,6 +290,9 @@ if (adapter && !window.__sspPlatformUiInitialized) {
       if (resBlob) return resBlob;
     } catch (err) {
       log.warn('Fallback blob fetch failed', err);
+    }
+    if (!res && !chrome.runtime?.id) {
+      return { ok: false, error: 'Extension was reloaded. Refresh this page and try again.', filename, folder };
     }
     return { ok: false, error: res?.error || 'Download failed', filename, folder };
   }

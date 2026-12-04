@@ -118,7 +118,8 @@ if (adapter && !window.__sspPlatformMainInitialized) {
       scanSsrScripts();
       let rec = itemId ? recordsById.get(itemId) : null;
       const needsUpgrade = rec && rec.items?.[0]?.kind === 'image' && rec.items[0].isExactOriginal === false;
-      if ((!rec || needsUpgrade) && itemId && typeof adapter.resolveOnDemand === 'function') {
+      const needsMulti = Boolean(payload.preferMulti && rec && (!rec.items || rec.items.length <= 1));
+      if ((!rec || needsUpgrade || needsMulti) && itemId && typeof adapter.resolveOnDemand === 'function') {
         const fresh = await adapter.resolveOnDemand(itemId);
         if (fresh?.id) {
           rec = fresh;

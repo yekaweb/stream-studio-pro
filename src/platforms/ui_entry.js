@@ -45,13 +45,20 @@ if (adapter && !window.__sspPlatformUiInitialized) {
   const pendingResolvers = new Map();
   const origMetaCache = new Map();
   const inflightResolveById = new Map();
+  const pinSlideCountById = new Map();
 
-  function resolveItemCached(itemId) {
-    if (!itemId) return requestMain('PL_CMD_RESOLVE_ITEM', { itemId: '' });
-    if (inflightResolveById.has(itemId)) return inflightResolveById.get(itemId);
-    const p = requestMain('PL_CMD_RESOLVE_ITEM', { itemId }).finally(() => {
-      inflightResolveById.delete(itemId);
-    });
+  function resolveItemCached(itemId, { preferMulti = false } = {}) {
+    if (!itemId) return requestMain('PL_CMD_RESOLVE_ITEM', { itemId: '', preferMulti });
+    if (!preferMulti && inflightResolveById.has(itemId)) return inflightResolveById.get(itemId);
+    const p = requestMain('PL_CMD_RESOLVE_ITEM', { itemId, preferMulti })
+      .then((res) => {
+        const count = res?.ok ? (res.data?.items?.length || 0) : 0;
+        if (count > 0) pinSlideCountById.set(itemId, count);
+        return res;
+      })
+      .finally(() => {
+        inflightResolveById.delete(itemId);
+      });
     inflightResolveById.set(itemId, p);
     return p;
   }
@@ -341,11 +348,14 @@ if (adapter && !window.__sspPlatformUiInitialized) {
 
       let rec = null;
       if (adapter.apiPatterns?.length > 0 || typeof adapter.resolveOnDemand === 'function') {
-        const res = await resolveItemCached(itemId);
+        const res = await resolveItemCached(itemId, { preferMulti: actionMode === 'picker' });
         if (res?.ok && res.data) rec = res.data;
       }
       if (!rec) {
         rec = adapter.extractDomFallback(targetCard || document, itemId, fallbackUser);
+      } else if (actionMode === 'picker' && rec.items?.length <= 1) {
+        const domMulti = adapter.extractDomFallback(targetCard || document, itemId, fallbackUser);
+        if (domMulti?.items?.length > 1) rec = domMulti;
       } else if (targetCard?.querySelector('video') && rec.items?.[0]?.kind === 'image') {
         const domVid = adapter.extractDomFallback(targetCard, itemId, fallbackUser);
         if (domVid?.items?.[0]?.kind === 'video') rec = domVid;
@@ -442,18 +452,32 @@ if (adapter && !window.__sspPlatformUiInitialized) {
         if (adapter.id === 'pinterest') {
           const pinImg = card.querySelector('img[src*="i.pinimg.com"]');
           const hasVideo = Boolean(card.querySelector('video'));
+          const knownSlides = itemId ? (pinSlideCountById.get(itemId) || 0) : 0;
+          const closeupScope = card.closest?.('[data-test-id="closeup-container"]') || card;
+          const domSlideTabs = closeupScope.querySelectorAll('[role="tablist"] [role="tab"], [data-test-id*="carousel" i] img[src*="i.pinimg.com"]').length;
+          const isMulti = knownSlides > 1 || domSlideTabs > 1;
+          const multiLabel = knownSlides > 1 ? `All Slides (${knownSlides})` : 'All Slides';
           const isThumbFeed = Boolean(!hasVideo && pinImg?.src && !pinImg.src.includes('/originals/'));
           if (isThumbFeed) {
             return {
               itemId,
-              isMulti: false,
+              isMulti,
               singleLabel: 'Original HD',
               singleTitle: 'Fetch & download full-size original from Pinterest',
               skipHoverBadge: true,
               onSingleHover: resolveOriginalHoverBadge,
               secondaryLabel: 'Thumb',
               secondaryMode: 'thumb',
-              secondaryTitle: 'Download visible thumbnail'
+              secondaryTitle: 'Download visible thumbnail',
+              multiLabel
+            };
+          }
+          if (isMulti) {
+            return {
+              itemId,
+              isMulti: true,
+              singleLabel: 'Save HD',
+              multiLabel
             };
           }
         }
@@ -471,6 +495,9 @@ if (adapter && !window.__sspPlatformUiInitialized) {
 
   function syncFloatingBar() {
     const route = adapter.parseRoute(window.location.pathname, window.location.search);
+    if (adapter.id === 'pinterest' && route.kind === 'post' && route.itemId && !pinSlideCountById.has(route.itemId)) {
+      void resolveItemCached(route.itemId);
+    }
     const recState = liveRecorder.getPublicState();
     const sig = `${route.kind}:${route.itemId || route.username || ''}:${recState.state}`;
     const existing = document.getElementById('desivdoIgFloatingBar');

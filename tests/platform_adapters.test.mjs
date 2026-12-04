@@ -214,6 +214,22 @@ test('extractPinterestRecordsFromJson upgrades image pins to originals and track
     images: { orig: { url: 'https://i.pinimg.com/originals/12/34/56/cover.jpg' } }
   });
   assert.equal(hlsOnlyRecs.length, 0);
+
+  const carouselRecs = extractPinterestRecordsFromJson({
+    id: '55443322110099',
+    pinner: { username: 'mika_writer' },
+    carousel_data: {
+      carousel_slots: [
+        { images: { '736x': { url: 'https://i.pinimg.com/736x/11/22/33/slide1.jpg', width: 736, height: 920 } } },
+        { images: { orig: { url: 'https://i.pinimg.com/originals/11/22/33/slide2.png', width: 1287, height: 1600 } } }
+      ]
+    }
+  });
+  assert.equal(carouselRecs.length, 1);
+  assert.equal(carouselRecs[0].postType, 'carousel');
+  assert.equal(carouselRecs[0].items.length, 2);
+  assert.equal(carouselRecs[0].items[0].url, 'https://i.pinimg.com/originals/11/22/33/slide1.jpg');
+  assert.equal(carouselRecs[0].items[1].url, 'https://i.pinimg.com/originals/11/22/33/slide2.png');
 });
 
 test('extractAparatRecordsFromJson selects highest quality MP4 stream', () => {

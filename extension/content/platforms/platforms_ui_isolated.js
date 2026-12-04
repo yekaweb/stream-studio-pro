@@ -2887,11 +2887,44 @@ ${author}: ${text}`);
       return out;
     }
     const id = String(obj.id || obj.pin_id || "").trim();
-    if (id && /^[A-Za-z0-9_-]{8,}$/.test(id) && (obj.images || obj.videos || obj.story_pin_data)) {
+    if (id && /^[A-Za-z0-9_-]{8,}$/.test(id) && (obj.images || obj.videos || obj.story_pin_data || obj.carousel_data)) {
       const username = String(obj.pinner?.username || obj.native_creator?.username || "pinterest_user").trim();
       const takenAt = obj.created_at ? Math.floor(Date.parse(obj.created_at) / 1e3) || 0 : 0;
       const items = [];
-      if (Array.isArray(obj.story_pin_data?.pages) && obj.story_pin_data.pages.length > 0) {
+      const cSlots = Array.isArray(obj.carousel_data?.carousel_slots) ? obj.carousel_data.carousel_slots : Array.isArray(obj.carousel_data?.rich_carousel_slots) ? obj.carousel_data.rich_carousel_slots : [];
+      if (cSlots.length > 0) {
+        cSlots.forEach((slot, idx) => {
+          const sVList = slot?.videos?.video_list;
+          if (sVList) {
+            const mp4 = Object.values(sVList).filter((v) => v?.url && String(v.url).includes(".mp4")).sort((a, b) => (Number(b.width) || 0) - (Number(a.width) || 0))[0];
+            if (mp4?.url) {
+              items.push({ index: idx, pk: `${id}_${idx + 1}`, kind: "video", url: mp4.url, thumb: mp4.thumbnail || "", isExactOriginal: true, takenAt });
+              return;
+            }
+          }
+          const imgs = slot?.images;
+          if (imgs) {
+            const exactObj = imgs.orig || imgs.originals || null;
+            const bestObj = exactObj || imgs["1200x"] || imgs["736x"] || imgs["564x"] || imgs["474x"] || imgs["236x"] || null;
+            const bestUrl = exactObj?.url || bestObj?.url || "";
+            const thumbUrl = imgs["474x"]?.url || imgs["236x"]?.url || imgs["736x"]?.url || bestUrl;
+            if (bestUrl) {
+              items.push({
+                index: idx,
+                pk: `${id}_${idx + 1}`,
+                kind: "image",
+                url: exactObj?.url || upgradePinImage(bestUrl),
+                thumb: thumbUrl,
+                width: Number(bestObj?.width) || 0,
+                height: Number(bestObj?.height) || 0,
+                isExactOriginal: Boolean(exactObj?.url),
+                takenAt
+              });
+            }
+          }
+        });
+      }
+      if (items.length === 0 && Array.isArray(obj.story_pin_data?.pages) && obj.story_pin_data.pages.length > 0) {
         obj.story_pin_data.pages.forEach((page, idx) => {
           const pageVList = page.video?.video_list;
           if (pageVList) {
@@ -2911,9 +2944,19 @@ ${author}: ${text}`);
                 return;
               }
             }
-            const origImg = blk.image?.images?.originals?.url || page.image?.images?.originals?.url;
-            if (origImg) {
-              items.push({ index: idx, pk: `${id}_${idx + 1}`, kind: "image", url: origImg, thumb: origImg, takenAt });
+            const blkImgs = blk.image?.images || page.image?.images;
+            const exactBlk = blkImgs?.originals?.url || blkImgs?.orig?.url || "";
+            const fallbackBlk = exactBlk || blkImgs?.["1200x"]?.url || blkImgs?.["736x"]?.url || blkImgs?.["564x"]?.url || blkImgs?.["474x"]?.url || "";
+            if (fallbackBlk) {
+              items.push({
+                index: idx,
+                pk: `${id}_${idx + 1}`,
+                kind: "image",
+                url: exactBlk || upgradePinImage(fallbackBlk),
+                thumb: blkImgs?.["474x"]?.url || blkImgs?.["236x"]?.url || fallbackBlk,
+                isExactOriginal: Boolean(exactBlk),
+                takenAt
+              });
               return;
             }
           }
@@ -3005,6 +3048,37 @@ ${author}: ${text}`);
         };
       }
       if (vid && card === document) return null;
+      const closeupScope = scope.closest?.('[data-test-id="closeup-container"]') || (window.location.pathname.startsWith("/pin/") ? document.querySelector('[data-test-id="closeup-container"]') : null) || scope;
+      const carouselImgs = Array.from(closeupScope.querySelectorAll('[role="tablist"] img[src*="i.pinimg.com"], [data-test-id*="carousel" i] img[src*="i.pinimg.com"], [data-test-id="story-pin-closeup-page"] img[src*="i.pinimg.com"]'));
+      if (carouselImgs.length > 1) {
+        const seenKeys = /* @__PURE__ */ new Set();
+        const slideItems = [];
+        for (const im of carouselImgs) {
+          if (!im.src || im.src.includes("75x75_RS") || im.src.includes("30x30_RS")) continue;
+          const orig2 = upgradePinImage(im.src);
+          const key = orig2.replace(/^https?:\/\/i\.pinimg\.com\/[^/]+\//, "");
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          slideItems.push({
+            index: slideItems.length,
+            pk: `${itemId || "pin"}_${slideItems.length + 1}`,
+            kind: "image",
+            url: orig2,
+            thumb: im.src,
+            isExactOriginal: im.src.includes("/originals/"),
+            takenAt: 0
+          });
+        }
+        if (slideItems.length > 1) {
+          return {
+            id: itemId || String(Date.now()),
+            username,
+            postType: "carousel",
+            takenAt: 0,
+            items: slideItems
+          };
+        }
+      }
       const img = scope.querySelector('img[src*="i.pinimg.com"]');
       if (!img?.src) return null;
       const orig = upgradePinImage(img.src);
@@ -4270,10 +4344,14 @@ ${author}: ${text}`);
   var log6 = createLogger("platform-ui");
   var adapter = resolveAdapterForHost(window.location.hostname);
   if (adapter && !window.__sspPlatformUiInitialized) {
-    let resolveItemCached = function(itemId) {
-      if (!itemId) return requestMain("PL_CMD_RESOLVE_ITEM", { itemId: "" });
-      if (inflightResolveById.has(itemId)) return inflightResolveById.get(itemId);
-      const p = requestMain("PL_CMD_RESOLVE_ITEM", { itemId }).finally(() => {
+    let resolveItemCached = function(itemId, { preferMulti = false } = {}) {
+      if (!itemId) return requestMain("PL_CMD_RESOLVE_ITEM", { itemId: "", preferMulti });
+      if (!preferMulti && inflightResolveById.has(itemId)) return inflightResolveById.get(itemId);
+      const p = requestMain("PL_CMD_RESOLVE_ITEM", { itemId, preferMulti }).then((res) => {
+        const count = res?.ok ? res.data?.items?.length || 0 : 0;
+        if (count > 0) pinSlideCountById.set(itemId, count);
+        return res;
+      }).finally(() => {
         inflightResolveById.delete(itemId);
       });
       inflightResolveById.set(itemId, p);
@@ -4381,18 +4459,32 @@ ${author}: ${text}`);
           if (adapter.id === "pinterest") {
             const pinImg = card.querySelector('img[src*="i.pinimg.com"]');
             const hasVideo = Boolean(card.querySelector("video"));
+            const knownSlides = itemId ? pinSlideCountById.get(itemId) || 0 : 0;
+            const closeupScope = card.closest?.('[data-test-id="closeup-container"]') || card;
+            const domSlideTabs = closeupScope.querySelectorAll('[role="tablist"] [role="tab"], [data-test-id*="carousel" i] img[src*="i.pinimg.com"]').length;
+            const isMulti = knownSlides > 1 || domSlideTabs > 1;
+            const multiLabel = knownSlides > 1 ? `All Slides (${knownSlides})` : "All Slides";
             const isThumbFeed = Boolean(!hasVideo && pinImg?.src && !pinImg.src.includes("/originals/"));
             if (isThumbFeed) {
               return {
                 itemId,
-                isMulti: false,
+                isMulti,
                 singleLabel: "Original HD",
                 singleTitle: "Fetch & download full-size original from Pinterest",
                 skipHoverBadge: true,
                 onSingleHover: resolveOriginalHoverBadge,
                 secondaryLabel: "Thumb",
                 secondaryMode: "thumb",
-                secondaryTitle: "Download visible thumbnail"
+                secondaryTitle: "Download visible thumbnail",
+                multiLabel
+              };
+            }
+            if (isMulti) {
+              return {
+                itemId,
+                isMulti: true,
+                singleLabel: "Save HD",
+                multiLabel
               };
             }
           }
@@ -4408,6 +4500,9 @@ ${author}: ${text}`);
       });
     }, syncFloatingBar = function() {
       const route = adapter.parseRoute(window.location.pathname, window.location.search);
+      if (adapter.id === "pinterest" && route.kind === "post" && route.itemId && !pinSlideCountById.has(route.itemId)) {
+        void resolveItemCached(route.itemId);
+      }
       const recState = liveRecorder.getPublicState();
       const sig = `${route.kind}:${route.itemId || route.username || ""}:${recState.state}`;
       const existing = document.getElementById("desivdoIgFloatingBar");
@@ -4520,6 +4615,7 @@ ${author}: ${text}`);
     const pendingResolvers = /* @__PURE__ */ new Map();
     const origMetaCache = /* @__PURE__ */ new Map();
     const inflightResolveById = /* @__PURE__ */ new Map();
+    const pinSlideCountById = /* @__PURE__ */ new Map();
     async function resolveOriginalHoverBadge(btn, card, itemId) {
       if (!btn || btn.disabled) return;
       const key = itemId || card?.querySelector('img[src*="i.pinimg.com"]')?.src || "";
@@ -4718,11 +4814,14 @@ ${author}: ${text}`);
         }
         let rec = null;
         if (adapter.apiPatterns?.length > 0 || typeof adapter.resolveOnDemand === "function") {
-          const res = await resolveItemCached(itemId);
+          const res = await resolveItemCached(itemId, { preferMulti: actionMode === "picker" });
           if (res?.ok && res.data) rec = res.data;
         }
         if (!rec) {
           rec = adapter.extractDomFallback(targetCard || document, itemId, fallbackUser);
+        } else if (actionMode === "picker" && rec.items?.length <= 1) {
+          const domMulti = adapter.extractDomFallback(targetCard || document, itemId, fallbackUser);
+          if (domMulti?.items?.length > 1) rec = domMulti;
         } else if (targetCard?.querySelector("video") && rec.items?.[0]?.kind === "image") {
           const domVid = adapter.extractDomFallback(targetCard, itemId, fallbackUser);
           if (domVid?.items?.[0]?.kind === "video") rec = domVid;

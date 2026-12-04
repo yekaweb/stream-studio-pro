@@ -395,7 +395,7 @@ export function initCardHoverOverlay({
 
   function getMediaBounds(card) {
     const cr = card.getBoundingClientRect();
-    const candidates = Array.from(card.querySelectorAll('video, img')).filter((el) => {
+    const candidates = Array.from(card.querySelectorAll('video, img, [style*="background-image"]')).filter((el) => {
       const er = el.getBoundingClientRect();
       return er.width >= 120 && er.height >= 100;
     });
@@ -532,4 +532,12 @@ export function initCardHoverOverlay({
   window.addEventListener('scroll', () => {
     if (activeCard) positionOverlay();
   }, { passive: true, capture: true });
+
+  return {
+    refreshActiveCard() {
+      if (!activeCard || !document.contains(activeCard)) return;
+      const meta = getCardMeta(activeCard);
+      if (meta) showForCard(activeCard, meta);
+    }
+  };
 }

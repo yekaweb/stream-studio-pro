@@ -39,8 +39,30 @@ if (!window.__sspSocialUiInitialized) {
   };
   let vaultCounts = { postCount: 0, storyTrayCount: 0 };
   const pendingResolvers = new Map();
+  const igPostCache = new Map();
+  const igInflightByCode = new Map();
+  let hoverOverlayApi = null;
   let reqSeq = 1;
   let lastFloatingSignature = '';
+
+  function resolvePostCached(shortcode) {
+    if (!shortcode) return Promise.resolve(null);
+    if (igPostCache.has(shortcode)) return Promise.resolve({ ok: true, data: igPostCache.get(shortcode) });
+    if (igInflightByCode.has(shortcode)) return igInflightByCode.get(shortcode);
+    const p = requestMain('IG_CMD_RESOLVE_POST', { shortcode })
+      .then((res) => {
+        if (res?.ok && res.data) {
+          igPostCache.set(shortcode, res.data);
+          hoverOverlayApi?.refreshActiveCard?.();
+        }
+        return res;
+      })
+      .finally(() => {
+        igInflightByCode.delete(shortcode);
+      });
+    igInflightByCode.set(shortcode, p);
+    return p;
+  }
 
   function sendBg(msg) {
     return new Promise((resolve) => {
@@ -143,6 +165,11 @@ if (!window.__sspSocialUiInitialized) {
 
   function extractShortcode(container) {
     if (!container) return '';
+    const ownHref = container.getAttribute?.('href') || container.closest?.('a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"], a[href*="/tv/"]')?.getAttribute?.('href') || '';
+    if (ownHref) {
+      const m = ownHref.match(/\/(p|reel|reels|tv)\/([A-Za-z0-9_-]{5,})/);
+      if (m?.[2]) return m[2];
+    }
     for (const a of container.querySelectorAll('a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"], a[href*="/tv/"]')) {
       const m = (a.getAttribute('href') || '').match(/\/(p|reel|reels|tv)\/([A-Za-z0-9_-]{5,})/);
       if (m?.[2]) return m[2];
@@ -188,7 +215,14 @@ if (!window.__sspSocialUiInitialized) {
       const r = img.getBoundingClientRect();
       return r.width >= 180 && r.height >= 180 && (img.src || img.srcset);
     });
-    if (!imgs.length) return null;
+    if (!imgs.length) {
+      for (const el of container.querySelectorAll('[style*="background-image"]')) {
+        const bg = el.style?.backgroundImage || '';
+        const m = bg.match(/url\(["']?(https?:\/\/[^"')]+)["']?\)/i);
+        if (m?.[1]) return m[1];
+      }
+      return null;
+    }
     imgs.sort((a, b) => (b.getBoundingClientRect().width * b.getBoundingClientRect().height) - (a.getBoundingClientRect().width * a.getBoundingClientRect().height));
     const bestImg = imgs[0];
     let bestUrl = bestImg.currentSrc || bestImg.src;
@@ -248,7 +282,7 @@ if (!window.__sspSocialUiInitialized) {
 
       let postRec = null;
       if (shortcode) {
-        const res = await requestMain('IG_CMD_RESOLVE_POST', { shortcode });
+        const res = await resolvePostCached(shortcode);
         if (res?.ok && res.data) postRec = res.data;
       }
       if (!postRec && container) {
@@ -372,35 +406,78 @@ if (!window.__sspSocialUiInitialized) {
     }
   });
 
+  async function resolveIgHoverBadge(btn, container, shortcode) {
+    if (!btn || btn.disabled || !shortcode) return;
+    const applyMeta = (rec) => {
+      if (!rec?.items?.length || btn.disabled || !document.contains(btn)) return;
+      if (rec.items.length > 1) {
+        btn.dataset.resBadge = `Carousel (${rec.items.length})`;
+        btn.title = `Ready: ${rec.items.length} slides`;
+      } else {
+        const it = rec.items[0];
+        btn.dataset.resBadge = it.kind === 'video' ? 'Video HD' : 'Photo HD';
+        btn.title = `Ready: ${it.kind === 'video' ? 'HD Video' : 'HD Photo'}`;
+      }
+    };
+
+    const cached = igPostCache.get(shortcode);
+    if (cached) {
+      applyMeta(cached);
+      return;
+    }
+
+    btn.dataset.resBadge = 'Loading...';
+    try {
+      const res = await resolvePostCached(shortcode);
+      if (res?.ok && res.data) {
+        applyMeta(res.data);
+      } else if (!btn.disabled && document.contains(btn)) {
+        delete btn.dataset.resBadge;
+      }
+    } catch (err) {
+      log.debug('IG hover preload skipped', err);
+      if (!btn.disabled && document.contains(btn)) delete btn.dataset.resBadge;
+    }
+  }
+
   function initSocialHoverOverlay() {
-    initCardHoverOverlay({
-      selector: 'article, div[role="dialog"], a[href*="/reel/"], a[href*="/p/"], a[href*="/tv/"]',
+    hoverOverlayApi = initCardHoverOverlay({
+      selector: 'article, div[role="dialog"], a[href*="/reel/"], a[href*="/reels/"], a[href*="/p/"], a[href*="/tv/"]',
       downloadSvg: DOWNLOAD_SVG,
       stackSvg: STACK_SVG,
       getCardMeta: (container) => {
         if (container.tagName === 'A' && container.closest('article, div[role="dialog"]')) return null;
-        if (!container.querySelector('video, img[srcset], img[src*="cdninstagram"], img[src*="fbcdn"]')) return null;
+        const hasVisual = container.querySelector('video, img, [style*="background-image"]') || (container.style?.backgroundImage || '').includes('http');
+        if (!hasVisual) return null;
         const shortcode = extractShortcode(container);
-        const isCarousel = looksLikeCarousel(container);
+        if (shortcode && !igPostCache.has(shortcode)) {
+          void resolvePostCached(shortcode);
+        }
+        const cached = shortcode ? igPostCache.get(shortcode) : null;
+        const knownSlides = cached?.items?.length || 0;
+        const isCarousel = looksLikeCarousel(container) || knownSlides > 1;
+        const multiLabel = knownSlides > 1 ? `All Slides (${knownSlides})` : 'All Slides';
         const isGridTile = container.tagName === 'A' || !container.closest('article, div[role="dialog"]');
         if (isGridTile && container.tagName === 'A') {
           return {
             itemId: shortcode,
             isMulti: isCarousel,
             placement: 'bottom-left',
-            singleLabel: 'Save HD',
+            singleLabel: isCarousel ? 'This Slide' : 'Save HD',
             singleTitle: 'Fetch & download full video/photo without opening',
+            skipHoverBadge: true,
+            onSingleHover: resolveIgHoverBadge,
             secondaryLabel: 'Cover',
             secondaryMode: 'thumb',
             secondaryTitle: 'Download visible cover thumbnail',
-            multiLabel: 'All Slides'
+            multiLabel
           };
         }
         return {
           itemId: shortcode,
           isMulti: isCarousel,
           singleLabel: isCarousel ? 'This Slide' : 'Save HD',
-          multiLabel: 'All Slides'
+          multiLabel
         };
       },
       onAction: (card, itemId, mode, btn) => handlePostSave(card, itemId, mode, btn)

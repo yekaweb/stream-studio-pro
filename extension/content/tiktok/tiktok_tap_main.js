@@ -92,11 +92,7 @@
     HTMLMediaElement.prototype.pause = function(...args) {
       try {
         if (document.pictureInPictureElement === this && this.dataset?.sspAllowPause !== "1") {
-          const r = this.getBoundingClientRect();
-          const offscreen = r.bottom < 0 || r.top > (window.innerHeight || 800);
-          if (document.hidden || offscreen) {
-            return void 0;
-          }
+          return void 0;
         }
       } catch (_) {
       }
@@ -120,13 +116,25 @@
         },
         set(val) {
           if (val === true && document.pictureInPictureElement === this && this.dataset?.sspAllowMute !== "1") {
-            const r = this.getBoundingClientRect();
-            const offscreen = r.bottom < 0 || r.top > (window.innerHeight || 800);
-            if (document.hidden || offscreen) {
-              return;
-            }
+            return;
           }
           mutedDesc.set.call(this, val);
+        }
+      });
+    }
+    const rateDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "playbackRate");
+    if (rateDesc?.set && rateDesc?.get) {
+      Object.defineProperty(HTMLMediaElement.prototype, "playbackRate", {
+        configurable: true,
+        enumerable: rateDesc.enumerable,
+        get() {
+          return rateDesc.get.call(this);
+        },
+        set(val) {
+          if (Number(val) === 0 && document.pictureInPictureElement === this && this.dataset?.sspAllowPause !== "1") {
+            return;
+          }
+          rateDesc.set.call(this, val);
         }
       });
     }

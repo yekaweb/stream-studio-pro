@@ -1,7 +1,8 @@
 /**
- * Prevents social apps (Instagram, TikTok) from pausing or muting a video via JS
- * when the user has intentionally popped it out into Picture-in-Picture and scrolled away or switched tabs.
- * Native Chrome PiP window Pause/Mute controls operate in C++ and continue to work normally.
+ * Prevents social apps (Instagram, TikTok) from pausing, muting, or zeroing playbackRate
+ * via JS when the user has intentionally popped a video into Picture-in-Picture.
+ * Native Chrome PiP window Pause/Mute controls operate in C++ and continue to work normally,
+ * while our own extension scrubber sets dataset.sspAllowPause / dataset.sspAllowMute = '1'.
  */
 export function installPiPPlaybackShield() {
   if (typeof window === 'undefined' || typeof HTMLMediaElement === 'undefined') return;
@@ -12,11 +13,7 @@ export function installPiPPlaybackShield() {
   HTMLMediaElement.prototype.pause = function (...args) {
     try {
       if (document.pictureInPictureElement === this && this.dataset?.sspAllowPause !== '1') {
-        const r = this.getBoundingClientRect();
-        const offscreen = r.bottom < 0 || r.top > (window.innerHeight || 800);
-        if (document.hidden || offscreen) {
-          return undefined;
-        }
+        return undefined;
       }
     } catch (_) {
       // Fall through to native pause
@@ -43,13 +40,26 @@ export function installPiPPlaybackShield() {
       },
       set(val) {
         if (val === true && document.pictureInPictureElement === this && this.dataset?.sspAllowMute !== '1') {
-          const r = this.getBoundingClientRect();
-          const offscreen = r.bottom < 0 || r.top > (window.innerHeight || 800);
-          if (document.hidden || offscreen) {
-            return;
-          }
+          return;
         }
         mutedDesc.set.call(this, val);
+      }
+    });
+  }
+
+  const rateDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'playbackRate');
+  if (rateDesc?.set && rateDesc?.get) {
+    Object.defineProperty(HTMLMediaElement.prototype, 'playbackRate', {
+      configurable: true,
+      enumerable: rateDesc.enumerable,
+      get() {
+        return rateDesc.get.call(this);
+      },
+      set(val) {
+        if (Number(val) === 0 && document.pictureInPictureElement === this && this.dataset?.sspAllowPause !== '1') {
+          return;
+        }
+        rateDesc.set.call(this, val);
       }
     });
   }

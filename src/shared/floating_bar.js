@@ -333,46 +333,10 @@ function pickBestPiPVideo() {
 }
 
 function attachPiPKeepPlayingGuard(video, onLeave) {
-  let lastScrollOrHideAt = 0;
-  const markAutoContext = () => { lastScrollOrHideAt = Date.now(); };
-
-  const onPause = () => {
-    if (document.pictureInPictureElement !== video) return;
-    if (video.dataset?.sspAllowPause === '1') return;
-    const rect = video.getBoundingClientRect();
-    const offscreen = rect.bottom < 0 || rect.top > (window.innerHeight || 800);
-    if (document.hidden || offscreen || (Date.now() - lastScrollOrHideAt) < 700) {
-      Promise.resolve().then(() => {
-        if (document.pictureInPictureElement === video && video.paused) {
-          video.play().catch((err) => log.debug('PiP auto-resume skipped', err));
-        }
-      });
-    }
-  };
-
-  const onVolumeChange = () => {
-    if (document.pictureInPictureElement !== video) return;
-    if (video.dataset?.sspAllowMute === '1') return;
-    const rect = video.getBoundingClientRect();
-    const offscreen = rect.bottom < 0 || rect.top > (window.innerHeight || 800);
-    if (video.muted && (document.hidden || offscreen || (Date.now() - lastScrollOrHideAt) < 700)) {
-      video.muted = false;
-    }
-  };
-
   const cleanup = () => {
-    window.removeEventListener('scroll', markAutoContext, true);
-    document.removeEventListener('visibilitychange', markAutoContext);
-    video.removeEventListener('pause', onPause);
-    video.removeEventListener('volumechange', onVolumeChange);
     video.removeEventListener('leavepictureinpicture', cleanup);
     onLeave?.();
   };
-
-  window.addEventListener('scroll', markAutoContext, { passive: true, capture: true });
-  document.addEventListener('visibilitychange', markAutoContext);
-  video.addEventListener('pause', onPause);
-  video.addEventListener('volumechange', onVolumeChange);
   video.addEventListener('leavepictureinpicture', cleanup);
 }
 

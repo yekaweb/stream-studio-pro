@@ -501,6 +501,30 @@ async function handleMessage(message, sender) {
       });
     }
 
+    case 'FETCH_MEDIA_BYTES_FOR_ZIP': {
+      if (!isSafeDownloadUrl(message.url) || String(message.url).startsWith('blob:')) {
+        return { success: false, error: 'Unsafe URL for ZIP fetch' };
+      }
+      try {
+        const resp = await fetch(message.url, { credentials: 'omit' });
+        if (!resp.ok) return { success: false, error: `HTTP ${resp.status}` };
+        const ct = (resp.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('xml') || ct.includes('html')) {
+          return { success: false, error: 'Invalid media response' };
+        }
+        const buf = new Uint8Array(await resp.arrayBuffer());
+        if (buf.byteLength < 64) return { success: false, error: 'Empty payload' };
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < buf.length; i += chunk) {
+          binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+        }
+        return { success: true, base64: btoa(binary) };
+      } catch (err) {
+        return { success: false, error: err?.message || 'Background fetch failed' };
+      }
+    }
+
     case 'INJECT_UNIVERSAL_STUDIO': {
       const targetTabId = Number(message.tabId) || tabId;
       if (!targetTabId) return { success: false, error: 'Missing target tab' };

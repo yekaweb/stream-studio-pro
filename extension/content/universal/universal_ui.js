@@ -2035,17 +2035,47 @@ ${author}: ${text}`);
         fetchedCount += 1;
         zipBtn.innerText = `Packing ${fetchedCount}/${chosen.length}...`;
         const item = items[idx];
-        const ext = item.kind === "video" ? "mp4" : "jpg";
+        const extMatch = String(item.url || "").match(/\.(mp4|webm|m4a|png|webp|gif|jpeg|jpg)(?:[?#]|$)/i);
+        const ext = item.ext || (extMatch ? extMatch[1].toLowerCase().replace("jpeg", "jpg") : item.kind === "video" ? "mp4" : "jpg");
         const entryName = `${sanitizeFilename(username || "media", "media", 24)}_${String(idx + 1).padStart(2, "0")}.${ext}`;
+        let added = false;
         try {
-          let resp = await fetch(item.url, { credentials: "include" });
-          if (!resp.ok) resp = await fetch(item.url);
+          const resp = await fetch(item.url, { credentials: "omit" });
           if (resp.ok) {
-            const buf = await resp.arrayBuffer();
-            entries.push({ name: entryName, data: new Uint8Array(buf) });
+            const ct = (resp.headers.get("content-type") || "").toLowerCase();
+            if (!ct.includes("xml") && !ct.includes("html")) {
+              const buf = await resp.arrayBuffer();
+              if (buf.byteLength >= 64) {
+                entries.push({ name: entryName, data: new Uint8Array(buf) });
+                added = true;
+              }
+            }
           }
-        } catch (err) {
-          if (statusEl) statusEl.innerText = `Skipped inaccessible slide #${idx + 1}`;
+        } catch (_) {
+        }
+        if (!added && typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+          try {
+            const bgRes = await new Promise((resolve) => {
+              chrome.runtime.sendMessage({ type: "FETCH_MEDIA_BYTES_FOR_ZIP", url: item.url }, (r) => {
+                if (chrome.runtime.lastError) {
+                  resolve(null);
+                  return;
+                }
+                resolve(r);
+              });
+            });
+            if (bgRes?.success && bgRes.base64) {
+              const bin = atob(bgRes.base64);
+              const bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              entries.push({ name: entryName, data: bytes });
+              added = true;
+            }
+          } catch (_) {
+          }
+        }
+        if (!added && statusEl) {
+          statusEl.innerText = `Skipped inaccessible slide #${idx + 1}`;
         }
       }
       if (!entries.length) {

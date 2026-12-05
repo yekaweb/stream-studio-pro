@@ -477,6 +477,7 @@ if (!window.__sspSocialUiInitialized) {
         return {
           itemId: shortcode,
           isMulti: isCarousel,
+          placement: 'bottom-left',
           singleLabel: isCarousel ? 'This Slide' : 'Save HD',
           multiLabel
         };

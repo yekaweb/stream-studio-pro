@@ -1,5 +1,6 @@
 import { createWindowBridge } from '../shared/bridge.js';
 import { createLogger } from '../shared/logger.js';
+import { installPiPPlaybackShield } from '../shared/pip_shield.js';
 import { shortcodeToMediaId, normalizePostNode } from './media_extractor.js';
 import { createMediaVault } from './vault.js';
 
@@ -7,6 +8,7 @@ const log = createLogger('social-main');
 
 if (!window.__sspSocialMainInitialized) {
   window.__sspSocialMainInitialized = true;
+  installPiPPlaybackShield();
 
   const IG_APP_ID = '936619743392459';
   const bridge = createWindowBridge('SSP_SOCIAL_BRIDGE', 'MAIN', 'data-ssp-social-nonce');

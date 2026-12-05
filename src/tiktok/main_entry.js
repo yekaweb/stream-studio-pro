@@ -1,11 +1,13 @@
 import { createWindowBridge } from '../shared/bridge.js';
 import { createLogger } from '../shared/logger.js';
+import { installPiPPlaybackShield } from '../shared/pip_shield.js';
 import { createTikTokVault } from './vault.js';
 
 const log = createLogger('tiktok-main');
 
 if (!window.__sspTikTokMainInitialized) {
   window.__sspTikTokMainInitialized = true;
+  installPiPPlaybackShield();
 
   const bridge = createWindowBridge('SSP_TIKTOK_BRIDGE', 'MAIN', 'data-ssp-tiktok-nonce');
 

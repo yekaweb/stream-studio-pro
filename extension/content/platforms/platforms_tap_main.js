@@ -127,6 +127,47 @@
     }
   };
 
+  // src/shared/pip_shield.js
+  function installPiPPlaybackShield() {
+    if (typeof window === "undefined" || typeof HTMLMediaElement === "undefined") return;
+    if (window.__sspPipShieldInstalled) return;
+    window.__sspPipShieldInstalled = true;
+    const origPause = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.pause = function(...args) {
+      try {
+        if (document.pictureInPictureElement === this && this.dataset?.sspAllowPause !== "1") {
+          const r = this.getBoundingClientRect();
+          const offscreen = r.bottom < 0 || r.top > (window.innerHeight || 800);
+          if (document.hidden || offscreen) {
+            return void 0;
+          }
+        }
+      } catch (_) {
+      }
+      return origPause.apply(this, args);
+    };
+    const mutedDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted");
+    if (mutedDesc?.set && mutedDesc?.get) {
+      Object.defineProperty(HTMLMediaElement.prototype, "muted", {
+        configurable: true,
+        enumerable: mutedDesc.enumerable,
+        get() {
+          return mutedDesc.get.call(this);
+        },
+        set(val) {
+          if (val === true && document.pictureInPictureElement === this && this.dataset?.sspAllowMute !== "1") {
+            const r = this.getBoundingClientRect();
+            const offscreen = r.bottom < 0 || r.top > (window.innerHeight || 800);
+            if (document.hidden || offscreen) {
+              return;
+            }
+          }
+          mutedDesc.set.call(this, val);
+        }
+      });
+    }
+  }
+
   // src/platforms/adapters/x.js
   function parseTwitterDate(createdAt) {
     if (!createdAt) return 0;
@@ -2324,6 +2365,7 @@
       }
     };
     window.__sspPlatformMainInitialized = true;
+    installPiPPlaybackShield();
     const bridge = createWindowBridge("SSP_PLATFORM_BRIDGE", "MAIN", "data-ssp-platform-nonce");
     const recordsById = new LruMap(350);
     let notifyTimer = null;

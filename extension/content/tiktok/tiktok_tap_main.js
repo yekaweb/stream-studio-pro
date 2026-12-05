@@ -83,6 +83,47 @@
     return { post, onMessage, nonce };
   }
 
+  // src/shared/pip_shield.js
+  function installPiPPlaybackShield() {
+    if (typeof window === "undefined" || typeof HTMLMediaElement === "undefined") return;
+    if (window.__sspPipShieldInstalled) return;
+    window.__sspPipShieldInstalled = true;
+    const origPause = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.pause = function(...args) {
+      try {
+        if (document.pictureInPictureElement === this && this.dataset?.sspAllowPause !== "1") {
+          const r = this.getBoundingClientRect();
+          const offscreen = r.bottom < 0 || r.top > (window.innerHeight || 800);
+          if (document.hidden || offscreen) {
+            return void 0;
+          }
+        }
+      } catch (_) {
+      }
+      return origPause.apply(this, args);
+    };
+    const mutedDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted");
+    if (mutedDesc?.set && mutedDesc?.get) {
+      Object.defineProperty(HTMLMediaElement.prototype, "muted", {
+        configurable: true,
+        enumerable: mutedDesc.enumerable,
+        get() {
+          return mutedDesc.get.call(this);
+        },
+        set(val) {
+          if (val === true && document.pictureInPictureElement === this && this.dataset?.sspAllowMute !== "1") {
+            const r = this.getBoundingClientRect();
+            const offscreen = r.bottom < 0 || r.top > (window.innerHeight || 800);
+            if (document.hidden || offscreen) {
+              return;
+            }
+          }
+          mutedDesc.set.call(this, val);
+        }
+      });
+    }
+  }
+
   // src/shared/lru_map.js
   var LruMap = class {
     constructor(maxSize = 300) {
@@ -297,6 +338,7 @@
       }
     };
     window.__sspTikTokMainInitialized = true;
+    installPiPPlaybackShield();
     const bridge = createWindowBridge("SSP_TIKTOK_BRIDGE", "MAIN", "data-ssp-tiktok-nonce");
     let notifyTimer = null;
     const vault = createTikTokVault(() => {

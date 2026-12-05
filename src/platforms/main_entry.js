@@ -1,6 +1,7 @@
 import { createWindowBridge } from '../shared/bridge.js';
 import { LruMap } from '../shared/lru_map.js';
 import { createLogger } from '../shared/logger.js';
+import { installPiPPlaybackShield } from '../shared/pip_shield.js';
 import { resolveAdapterForHost } from './registry.js';
 
 const log = createLogger('platform-main');
@@ -8,6 +9,7 @@ const adapter = resolveAdapterForHost(window.location.hostname);
 
 if (adapter && !window.__sspPlatformMainInitialized) {
   window.__sspPlatformMainInitialized = true;
+  installPiPPlaybackShield();
 
   const bridge = createWindowBridge('SSP_PLATFORM_BRIDGE', 'MAIN', 'data-ssp-platform-nonce');
   const recordsById = new LruMap(350);

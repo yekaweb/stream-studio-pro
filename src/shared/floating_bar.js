@@ -545,7 +545,7 @@ export function initCardHoverOverlay({
     const barW = overlay.offsetWidth || 160;
     const vcBar = document.getElementById('sspVideoControlBar');
     const hasActiveScrubber = Boolean(vcBar && vcBar.classList.contains('visible') && activeCard?.querySelector?.('video'));
-    const bottomOffset = hasActiveScrubber ? 54 : 14;
+    const bottomOffset = hasActiveScrubber ? ((vcBar.offsetHeight || 58) + 60) : 14;
     const rawTop = isMiddleLeft
       ? (box.top + (box.height - barH) / 2)
       : ((isBottomLeft || isBottomCenter) ? (box.bottom - barH - bottomOffset) : (box.top + 10));
@@ -715,14 +715,22 @@ export function initVideoPlayerScrubber({ isEnabled = () => true, onToast = null
       bar = document.createElement('div');
       bar.id = 'sspVideoControlBar';
       bar.innerHTML = `
-        <button type="button" class="ssp-vc-btn" data-vc="play" title="Play / Pause">&#9654;</button>
-        <button type="button" class="ssp-vc-btn" data-vc="back" title="Back 5s">-5s</button>
-        <input type="range" class="ssp-vc-range" min="0" max="1000" value="0" aria-label="Video timeline" />
-        <button type="button" class="ssp-vc-btn" data-vc="fwd" title="Forward 5s">+5s</button>
-        <span class="ssp-vc-time">00:00 / 00:00</span>
-        <button type="button" class="ssp-vc-btn" data-vc="speed" title="Playback speed">1x</button>
-        <button type="button" class="ssp-vc-btn" data-vc="mute" title="Mute / Unmute">&#128266;</button>
-        <button type="button" class="ssp-vc-btn" data-vc="pip" title="Picture-in-Picture">PiP</button>
+        <div class="ssp-vc-row-top">
+          <input type="range" class="ssp-vc-range" min="0" max="1000" value="0" aria-label="Video timeline" />
+        </div>
+        <div class="ssp-vc-row-bot">
+          <div class="ssp-vc-group">
+            <button type="button" class="ssp-vc-btn" data-vc="play" title="Play / Pause">&#9654;</button>
+            <button type="button" class="ssp-vc-btn" data-vc="back" title="Back 5s">-5s</button>
+            <button type="button" class="ssp-vc-btn" data-vc="fwd" title="Forward 5s">+5s</button>
+            <span class="ssp-vc-time">00:00 / 00:00</span>
+          </div>
+          <div class="ssp-vc-group">
+            <button type="button" class="ssp-vc-btn" data-vc="speed" title="Playback speed">1x</button>
+            <button type="button" class="ssp-vc-btn" data-vc="mute" title="Mute / Unmute">&#128266;</button>
+            <button type="button" class="ssp-vc-btn" data-vc="pip" title="Picture-in-Picture">PiP</button>
+          </div>
+        </div>
       `;
 
       const rangeEl = bar.querySelector('.ssp-vc-range');
@@ -815,12 +823,12 @@ export function initVideoPlayerScrubber({ isEnabled = () => true, onToast = null
       hideBar();
       return;
     }
-    const maxW = Math.max(200, Math.min(520, Math.round(r.width - 56)));
-    bar.style.setProperty('width', `${maxW}px`, 'important');
-    const barW = bar.offsetWidth || maxW;
-    const barH = bar.offsetHeight || 34;
-    const top = Math.max(8, Math.min((window.innerHeight || 800) - barH - 8, r.bottom - barH - 12));
-    const left = Math.max(8, Math.min((window.innerWidth || 1280) - barW - 8, r.left + 10));
+    const fullW = Math.max(220, Math.round(r.width - 24));
+    bar.style.setProperty('width', `${fullW}px`, 'important');
+    const barW = bar.offsetWidth || fullW;
+    const barH = bar.offsetHeight || 58;
+    const top = Math.max(8, Math.min((window.innerHeight || 800) - barH - 8, r.bottom - barH - 48));
+    const left = Math.max(8, Math.min((window.innerWidth || 1280) - barW - 8, r.left + 12));
     bar.style.setProperty('top', `${Math.round(top)}px`, 'important');
     bar.style.setProperty('left', `${Math.round(left)}px`, 'important');
   }

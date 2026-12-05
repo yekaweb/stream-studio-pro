@@ -70,10 +70,11 @@
   position: fixed !important;
   z-index: 2147483645 !important;
   display: none !important;
-  align-items: center !important;
-  gap: 6px !important;
-  padding: 5px 10px !important;
-  border-radius: 999px !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 5px !important;
+  padding: 7px 12px 8px 12px !important;
+  border-radius: 14px !important;
   border: 1px solid rgba(255, 255, 255, 0.2) !important;
   background: rgba(12, 15, 20, 0.56) !important;
   backdrop-filter: blur(12px) saturate(1.25) !important;
@@ -86,6 +87,26 @@
   transition: opacity 0.16s ease, background 0.16s ease !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important;
   user-select: none !important;
+}
+
+#sspVideoControlBar .ssp-vc-row-top {
+  display: flex !important;
+  align-items: center !important;
+  width: 100% !important;
+}
+
+#sspVideoControlBar .ssp-vc-row-bot {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  width: 100% !important;
+}
+
+#sspVideoControlBar .ssp-vc-group {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
 }
 
 #sspVideoControlBar.visible {
@@ -105,10 +126,10 @@
   justify-content: center !important;
   min-width: 24px !important;
   height: 24px !important;
-  padding: 0 6px !important;
+  padding: 0 7px !important;
   border: none !important;
   border-radius: 999px !important;
-  background: rgba(255, 255, 255, 0.08) !important;
+  background: rgba(255, 255, 255, 0.09) !important;
   color: #ffffff !important;
   font-family: inherit !important;
   font-size: 11px !important;
@@ -123,12 +144,11 @@
 }
 
 #sspVideoControlBar .ssp-vc-range {
-  flex: 1 !important;
-  min-width: 60px !important;
-  height: 4px !important;
+  width: 100% !important;
+  height: 5px !important;
   accent-color: #34d399 !important;
   cursor: pointer !important;
-  margin: 0 2px !important;
+  margin: 0 !important;
 }
 
 #sspVideoControlBar .ssp-vc-time {

@@ -1791,7 +1791,7 @@ ${author}: ${text}`);
       const barW = overlay.offsetWidth || 160;
       const vcBar = document.getElementById("sspVideoControlBar");
       const hasActiveScrubber = Boolean(vcBar && vcBar.classList.contains("visible") && activeCard?.querySelector?.("video"));
-      const bottomOffset = hasActiveScrubber ? 54 : 14;
+      const bottomOffset = hasActiveScrubber ? (vcBar.offsetHeight || 58) + 60 : 14;
       const rawTop = isMiddleLeft ? box.top + (box.height - barH) / 2 : isBottomLeft || isBottomCenter ? box.bottom - barH - bottomOffset : box.top + 10;
       const rawLeft = isBottomCenter ? box.left + (box.width - barW) / 2 : box.left + 10;
       const top = Math.max(8, Math.min((window.innerHeight || 800) - barH - 8, rawTop));

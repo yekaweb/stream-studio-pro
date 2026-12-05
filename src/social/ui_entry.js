@@ -489,10 +489,11 @@ if (!window.__sspSocialUiInitialized) {
   function syncFloatingRouteBar() {
     const route = parseSocialRoute(window.location.pathname);
     const recState = liveRecorder.getPublicState();
-    const sig = `${route.kind}:${route.shortcode || route.username || route.highlightId || ''}:${recState.state}`;
+    const hasVid = Boolean(document.querySelector('video'));
+    const sig = `${route.kind}:${route.shortcode || route.username || route.highlightId || ''}:${recState.state}:${hasVid ? 'v1' : 'v0'}`;
     const existing = document.getElementById('desivdoIgFloatingBar');
 
-    if (route.kind === 'feed' && recState.state === 'IDLE') {
+    if (route.kind === 'feed' && recState.state === 'IDLE' && !document.pictureInPictureElement) {
       existing?.remove(); lastFloatingSignature = ''; return;
     }
     if (existing && lastFloatingSignature === sig) {

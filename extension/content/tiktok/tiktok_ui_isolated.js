@@ -1574,7 +1574,102 @@ ${author}: ${text}`);
     bar.appendChild(bS);
     updateLiveVuMeter(recState);
   }
+  function pickBestPiPVideo() {
+    if (document.pictureInPictureElement && document.pictureInPictureElement.tagName === "VIDEO") {
+      return document.pictureInPictureElement;
+    }
+    const vh = window.innerHeight || 800;
+    const videos = Array.from(document.querySelectorAll("video")).filter((v) => v.readyState >= 1 || v.videoWidth > 0);
+    if (!videos.length) return null;
+    videos.sort((a, b) => {
+      const aPlay = a.paused ? 0 : 1;
+      const bPlay = b.paused ? 0 : 1;
+      if (bPlay !== aPlay) return bPlay - aPlay;
+      const ar = a.getBoundingClientRect();
+      const br = b.getBoundingClientRect();
+      const aVis = Math.max(0, Math.min(ar.bottom, vh) - Math.max(ar.top, 0)) * Math.max(0, ar.width);
+      const bVis = Math.max(0, Math.min(br.bottom, vh) - Math.max(br.top, 0)) * Math.max(0, br.width);
+      if (bVis !== aVis) return bVis - aVis;
+      return br.width * br.height - ar.width * ar.height;
+    });
+    return videos[0];
+  }
+  function attachPiPKeepPlayingGuard(video, onLeave) {
+    let lastScrollOrHideAt = 0;
+    const markAutoContext = () => {
+      lastScrollOrHideAt = Date.now();
+    };
+    const onPause = () => {
+      if (document.pictureInPictureElement !== video) return;
+      const rect = video.getBoundingClientRect();
+      const offscreen = rect.bottom < 0 || rect.top > (window.innerHeight || 800);
+      if (document.hidden || offscreen || Date.now() - lastScrollOrHideAt < 700) {
+        setTimeout(() => {
+          if (document.pictureInPictureElement === video && video.paused) {
+            video.play().catch((err) => log4.debug("PiP auto-resume skipped", err));
+          }
+        }, 60);
+      }
+    };
+    const cleanup = () => {
+      window.removeEventListener("scroll", markAutoContext, true);
+      document.removeEventListener("visibilitychange", markAutoContext);
+      video.removeEventListener("pause", onPause);
+      video.removeEventListener("leavepictureinpicture", cleanup);
+      onLeave?.();
+    };
+    window.addEventListener("scroll", markAutoContext, { passive: true, capture: true });
+    document.addEventListener("visibilitychange", markAutoContext);
+    video.addEventListener("pause", onPause);
+    video.addEventListener("leavepictureinpicture", cleanup);
+  }
+  async function toggleVideoPiP(onToast = null, btnEl = null) {
+    if (!document.pictureInPictureEnabled) {
+      if (onToast) onToast("Picture-in-Picture is disabled in this browser.", "warn");
+      return false;
+    }
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        if (btnEl) btnEl.classList.remove("dig-pill-carousel");
+        return false;
+      }
+      const video = pickBestPiPVideo();
+      if (!video) {
+        if (onToast) onToast("No playing video found on this page yet.", "warn");
+        return false;
+      }
+      video.disablePictureInPicture = false;
+      video.removeAttribute("disablepictureinpicture");
+      if (video.paused) {
+        await video.play().catch((err) => log4.debug("PiP pre-play skipped", err));
+      }
+      await video.requestPictureInPicture();
+      if (btnEl) btnEl.classList.add("dig-pill-carousel");
+      attachPiPKeepPlayingGuard(video, () => {
+        if (btnEl && document.contains(btnEl)) btnEl.classList.remove("dig-pill-carousel");
+      });
+      if (onToast) onToast("Picture-in-Picture active — keeps playing across scroll & other tabs", "success");
+      return true;
+    } catch (err) {
+      log4.warn("PiP toggle failed", err);
+      if (onToast) onToast(`Could not open PiP: ${err?.message || "Play the video briefly first"}`, "warn");
+      return false;
+    }
+  }
   function appendVideoUtilityButtons(bar, liveRecorder, { enableSnap = true, onToast = null } = {}) {
+    if (document.querySelector("video") && document.pictureInPictureEnabled !== false) {
+      const bPip = document.createElement("button");
+      bPip.type = "button";
+      bPip.className = `dig-pill-btn${document.pictureInPictureElement ? " dig-pill-carousel" : ""}`;
+      bPip.title = "Picture-in-Picture: watch in a floating window while scrolling or switching tabs";
+      bPip.textContent = "PiP";
+      bPip.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void toggleVideoPiP(onToast, bPip);
+      });
+      bar.appendChild(bPip);
+    }
     if (!enableSnap) return;
     if (document.querySelector("video")) {
       const bSnap = document.createElement("button");

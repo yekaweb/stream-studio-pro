@@ -512,7 +512,8 @@ if (adapter && !window.__sspPlatformUiInitialized) {
       void resolveItemCached(route.itemId);
     }
     const recState = liveRecorder.getPublicState();
-    const sig = `${route.kind}:${route.itemId || route.username || ''}:${recState.state}`;
+    const hasVid = Boolean(document.querySelector('video'));
+    const sig = `${route.kind}:${route.itemId || route.username || ''}:${recState.state}:${hasVid ? 'v1' : 'v0'}`;
     const existing = document.getElementById('desivdoIgFloatingBar');
 
     if (existing && lastFloatingSignature === sig) {

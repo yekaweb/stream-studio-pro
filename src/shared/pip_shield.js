@@ -24,6 +24,15 @@ export function installPiPPlaybackShield() {
     return origPause.apply(this, args);
   };
 
+  document.addEventListener('play', (e) => {
+    const target = e.target;
+    const pipEl = document.pictureInPictureElement;
+    if (!pipEl || !target || target === pipEl || target.tagName !== 'VIDEO') return;
+    target.dataset.sspAllowPause = '1';
+    origPause.call(target);
+    delete target.dataset.sspAllowPause;
+  }, true);
+
   const mutedDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
   if (mutedDesc?.set && mutedDesc?.get) {
     Object.defineProperty(HTMLMediaElement.prototype, 'muted', {

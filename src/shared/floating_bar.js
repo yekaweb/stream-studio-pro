@@ -426,15 +426,19 @@ export function initCardHoverOverlay({
       hideOverlay();
       return;
     }
+    const isMiddleLeft = activeMeta?.placement === 'middle-left';
     const isBottom = activeMeta?.placement === 'bottom-left';
-    const box = isBottom ? getMediaBounds(activeCard) : r;
-    if (isBottom) {
+    const useMediaBox = isMiddleLeft || isBottom;
+    const box = useMediaBox ? getMediaBounds(activeCard) : r;
+    if (useMediaBox) {
       overlay.style.setProperty('max-width', `${Math.max(150, Math.round(box.width - 54))}px`, 'important');
     } else {
       overlay.style.removeProperty('max-width');
     }
     const barH = overlay.offsetHeight || 32;
-    const rawTop = isBottom ? (box.bottom - barH - 14) : (box.top + 10);
+    const rawTop = isMiddleLeft
+      ? (box.top + (box.height - barH) / 2)
+      : (isBottom ? (box.bottom - barH - 14) : (box.top + 10));
     const top = Math.max(8, Math.min((window.innerHeight || 800) - barH - 8, rawTop));
     const left = Math.max(8, Math.min((window.innerWidth || 1280) - 220, box.left + 10));
     overlay.style.setProperty('top', `${Math.round(top)}px`, 'important');
@@ -508,6 +512,10 @@ export function initCardHoverOverlay({
     positionOverlay();
   }
 
+  function isPointInsideRect(x, y, rect, pad = 2) {
+    return x >= (rect.left - pad) && x <= (rect.right + pad) && y >= (rect.top - pad) && y <= (rect.bottom + pad);
+  }
+
   document.addEventListener('pointerover', (e) => {
     if (!isEnabled()) return;
     const t = e.target;
@@ -520,10 +528,43 @@ export function initCardHoverOverlay({
     showForCard(card, meta);
   }, true);
 
+  let lastMoveCheck = 0;
+  document.addEventListener('pointermove', (e) => {
+    if (!isEnabled()) return;
+    const now = Date.now();
+    if (now - lastMoveCheck < 90) return;
+    lastMoveCheck = now;
+    if (activeCard && document.contains(activeCard)) {
+      const r = activeCard.getBoundingClientRect();
+      if (isPointInsideRect(e.clientX, e.clientY, r)) {
+        clearTimeout(hideTimer);
+        if (overlay && !overlay.classList.contains('visible')) {
+          overlay.classList.add('visible');
+          positionOverlay();
+        }
+        return;
+      }
+      if (overlay && overlay.matches(':hover')) return;
+    }
+    const t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    if (t.closest('#sspCardHoverBar') || t.closest('#desivdoIgPickerBackdrop') || t.closest('#desivdoIgFloatingBar')) return;
+    const card = t.closest(selector);
+    if (!card) return;
+    const meta = getCardMeta(card);
+    if (meta) showForCard(card, meta);
+  }, true);
+
   document.addEventListener('pointerout', (e) => {
     if (!activeCard) return;
     const rel = e.relatedTarget;
     if (rel && (rel.closest?.('#sspCardHoverBar') || activeCard.contains(rel))) return;
+    if (typeof e.clientX === 'number' && typeof e.clientY === 'number' && document.contains(activeCard)) {
+      const r = activeCard.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && isPointInsideRect(e.clientX, e.clientY, r, -2)) {
+        return;
+      }
+    }
     if (e.target === activeCard || activeCard.contains(e.target)) {
       scheduleHide();
     }

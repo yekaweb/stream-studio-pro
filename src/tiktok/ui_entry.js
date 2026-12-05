@@ -368,7 +368,7 @@ if (!window.__sspTikTokUiInitialized) {
         return {
           itemId,
           isMulti: isPhotoMode,
-          placement: 'bottom-left',
+          placement: 'middle-left',
           singleLabel: isPhotoMode ? 'Save Slide' : 'Save HD',
           singleTitle: 'Fetch & download full TikTok video without opening',
           secondaryLabel: 'Cover',

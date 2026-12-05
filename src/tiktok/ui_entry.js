@@ -9,7 +9,8 @@ import {
   mountActiveRecBar,
   updateLiveVuMeter,
   appendVideoUtilityButtons,
-  initCardHoverOverlay
+  initCardHoverOverlay,
+  initVideoPlayerScrubber
 } from '../shared/floating_bar.js';
 import { showRichToast } from '../shared/toast_ui.js';
 import { bindCommandPaletteShortcut } from '../shared/command_palette.js';
@@ -487,6 +488,7 @@ if (!window.__sspTikTokUiInitialized) {
   async function init() {
     await loadPrefs();
     initTikTokHoverOverlay();
+    initVideoPlayerScrubber({ isEnabled: () => parseTikTokRoute(window.location.pathname).kind !== 'live', onToast: showToast });
     syncFloatingRouteBar();
     window.addEventListener('popstate', () => syncFloatingRouteBar());
     setInterval(() => {

@@ -543,9 +543,12 @@ export function initCardHoverOverlay({
     }
     const barH = overlay.offsetHeight || 32;
     const barW = overlay.offsetWidth || 160;
+    const vcBar = document.getElementById('sspVideoControlBar');
+    const hasActiveScrubber = Boolean(vcBar && vcBar.classList.contains('visible') && activeCard?.querySelector?.('video'));
+    const bottomOffset = hasActiveScrubber ? 54 : 14;
     const rawTop = isMiddleLeft
       ? (box.top + (box.height - barH) / 2)
-      : ((isBottomLeft || isBottomCenter) ? (box.bottom - barH - 14) : (box.top + 10));
+      : ((isBottomLeft || isBottomCenter) ? (box.bottom - barH - bottomOffset) : (box.top + 10));
     const rawLeft = isBottomCenter
       ? (box.left + (box.width - barW) / 2)
       : (box.left + 10);
@@ -691,4 +694,202 @@ export function initCardHoverOverlay({
       if (meta) showForCard(activeCard, meta);
     }
   };
+}
+
+/**
+ * Floating bottom playback & seekbar overlay for video players without native scrubbing (Instagram, TikTok).
+ * Anchored directly on document.body to stay 100% safe from site React DOM reconciliation.
+ */
+export function initVideoPlayerScrubber({ isEnabled = () => true, onToast = null } = {}) {
+  if (typeof document === 'undefined' || document.body?.dataset?.sspVideoScrubberBound) return;
+  if (document.body) document.body.dataset.sspVideoScrubberBound = '1';
+
+  let bar = null;
+  let activeVideo = null;
+  let hideTimer = null;
+  let dragging = false;
+  const speeds = [1, 1.25, 1.5, 2];
+
+  function ensureBar() {
+    if (!bar || !document.body.contains(bar)) {
+      bar = document.createElement('div');
+      bar.id = 'sspVideoControlBar';
+      bar.innerHTML = `
+        <button type="button" class="ssp-vc-btn" data-vc="play" title="Play / Pause">&#9654;</button>
+        <button type="button" class="ssp-vc-btn" data-vc="back" title="Back 5s">-5s</button>
+        <input type="range" class="ssp-vc-range" min="0" max="1000" value="0" aria-label="Video timeline" />
+        <button type="button" class="ssp-vc-btn" data-vc="fwd" title="Forward 5s">+5s</button>
+        <span class="ssp-vc-time">00:00 / 00:00</span>
+        <button type="button" class="ssp-vc-btn" data-vc="speed" title="Playback speed">1x</button>
+        <button type="button" class="ssp-vc-btn" data-vc="mute" title="Mute / Unmute">&#128266;</button>
+        <button type="button" class="ssp-vc-btn" data-vc="pip" title="Picture-in-Picture">PiP</button>
+      `;
+
+      const rangeEl = bar.querySelector('.ssp-vc-range');
+      bar.addEventListener('pointerenter', () => clearTimeout(hideTimer));
+      bar.addEventListener('pointerleave', () => scheduleHide());
+
+      bar.querySelector('[data-vc="play"]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!activeVideo) return;
+        if (activeVideo.paused) activeVideo.play().catch((err) => log.debug('play skipped', err));
+        else activeVideo.pause();
+        syncUi();
+      });
+
+      bar.querySelector('[data-vc="back"]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!activeVideo) return;
+        activeVideo.currentTime = Math.max(0, (activeVideo.currentTime || 0) - 5);
+        syncUi();
+      });
+
+      bar.querySelector('[data-vc="fwd"]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!activeVideo) return;
+        const dur = Number.isFinite(activeVideo.duration) ? activeVideo.duration : Infinity;
+        activeVideo.currentTime = Math.min(dur, (activeVideo.currentTime || 0) + 5);
+        syncUi();
+      });
+
+      bar.querySelector('[data-vc="speed"]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!activeVideo) return;
+        const idx = speeds.indexOf(activeVideo.playbackRate);
+        activeVideo.playbackRate = speeds[(idx + 1) % speeds.length];
+        syncUi();
+      });
+
+      bar.querySelector('[data-vc="mute"]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!activeVideo) return;
+        activeVideo.muted = !activeVideo.muted;
+        syncUi();
+      });
+
+      bar.querySelector('[data-vc="pip"]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        void toggleVideoPiP(onToast);
+      });
+
+      rangeEl?.addEventListener('pointerdown', () => { dragging = true; });
+      rangeEl?.addEventListener('pointerup', () => { dragging = false; });
+      rangeEl?.addEventListener('input', () => {
+        if (!activeVideo || !Number.isFinite(activeVideo.duration) || activeVideo.duration <= 0) return;
+        activeVideo.currentTime = (Number(rangeEl.value) / 1000) * activeVideo.duration;
+        syncUi();
+      });
+
+      document.body.appendChild(bar);
+    }
+    return bar;
+  }
+
+  function syncUi() {
+    if (!bar || !activeVideo) return;
+    const playBtn = bar.querySelector('[data-vc="play"]');
+    const speedBtn = bar.querySelector('[data-vc="speed"]');
+    const muteBtn = bar.querySelector('[data-vc="mute"]');
+    const timeEl = bar.querySelector('.ssp-vc-time');
+    const rangeEl = bar.querySelector('.ssp-vc-range');
+
+    if (playBtn) playBtn.innerHTML = activeVideo.paused ? '&#9654;' : '&#10074;&#10074;';
+    if (speedBtn) speedBtn.textContent = `${activeVideo.playbackRate || 1}x`;
+    if (muteBtn) muteBtn.innerHTML = activeVideo.muted ? '&#128263;' : '&#128266;';
+
+    const cur = Number.isFinite(activeVideo.currentTime) ? activeVideo.currentTime : 0;
+    const dur = Number.isFinite(activeVideo.duration) && activeVideo.duration > 0 ? activeVideo.duration : 0;
+    if (timeEl) timeEl.textContent = `${formatDuration(cur)} / ${formatDuration(dur)}`;
+    if (rangeEl && !dragging) {
+      rangeEl.value = dur > 0 ? String(Math.round((cur / dur) * 1000)) : '0';
+    }
+  }
+
+  function positionBar() {
+    if (!bar || !activeVideo || !document.contains(activeVideo)) {
+      hideBar();
+      return;
+    }
+    const r = activeVideo.getBoundingClientRect();
+    if (r.width < 180 || r.height < 140 || r.bottom < 0 || r.top > (window.innerHeight || 800)) {
+      hideBar();
+      return;
+    }
+    const maxW = Math.max(200, Math.min(520, Math.round(r.width - 56)));
+    bar.style.setProperty('width', `${maxW}px`, 'important');
+    const barW = bar.offsetWidth || maxW;
+    const barH = bar.offsetHeight || 34;
+    const top = Math.max(8, Math.min((window.innerHeight || 800) - barH - 8, r.bottom - barH - 12));
+    const left = Math.max(8, Math.min((window.innerWidth || 1280) - barW - 8, r.left + 10));
+    bar.style.setProperty('top', `${Math.round(top)}px`, 'important');
+    bar.style.setProperty('left', `${Math.round(left)}px`, 'important');
+  }
+
+  function hideBar() {
+    clearTimeout(hideTimer);
+    if (bar) bar.classList.remove('visible');
+    activeVideo = null;
+  }
+
+  function scheduleHide() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      if (bar && bar.matches(':hover')) return;
+      hideBar();
+    }, 380);
+  }
+
+  function bindVideo(v) {
+    if (!v || v.dataset.sspVcBound) return;
+    v.dataset.sspVcBound = '1';
+    v.addEventListener('timeupdate', () => { if (activeVideo === v) syncUi(); });
+    v.addEventListener('play', () => { if (activeVideo === v) syncUi(); });
+    v.addEventListener('pause', () => { if (activeVideo === v) syncUi(); });
+    v.addEventListener('ratechange', () => { if (activeVideo === v) syncUi(); });
+    v.addEventListener('volumechange', () => { if (activeVideo === v) syncUi(); });
+  }
+
+  function showForVideo(v) {
+    if (!v || !isEnabled()) return;
+    const r = v.getBoundingClientRect();
+    if (r.width < 180 || r.height < 140) return;
+    clearTimeout(hideTimer);
+    activeVideo = v;
+    bindVideo(v);
+    const el = ensureBar();
+    el.classList.add('visible');
+    syncUi();
+    positionBar();
+  }
+
+  function findVideoAtPoint(x, y) {
+    const videos = Array.from(document.querySelectorAll('video')).filter((v) => {
+      const r = v.getBoundingClientRect();
+      return r.width >= 180 && r.height >= 140 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    });
+    if (!videos.length) return null;
+    videos.sort((a, b) => (a.paused ? 1 : 0) - (b.paused ? 1 : 0));
+    return videos[0];
+  }
+
+  let lastCheck = 0;
+  document.addEventListener('pointermove', (e) => {
+    if (!isEnabled()) return;
+    const now = Date.now();
+    if (now - lastCheck < 90) return;
+    lastCheck = now;
+    if (bar && bar.matches(':hover')) {
+      clearTimeout(hideTimer);
+      return;
+    }
+    const vid = findVideoAtPoint(e.clientX, e.clientY);
+    if (vid) {
+      showForVideo(vid);
+    } else if (activeVideo) {
+      scheduleHide();
+    }
+  }, true);
+
+  window.addEventListener('scroll', () => { if (activeVideo) positionBar(); }, { passive: true, capture: true });
+  window.addEventListener('resize', () => { if (activeVideo) positionBar(); }, { passive: true });
 }

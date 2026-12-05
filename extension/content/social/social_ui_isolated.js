@@ -2063,12 +2063,13 @@ ${author}: ${text}`);
         hideBar();
         return;
       }
-      const fullW = Math.max(220, Math.round(r.width - 24));
+      const fullW = Math.max(180, Math.round(r.width - 20));
       bar.style.setProperty("width", `${fullW}px`, "important");
-      const barW = bar.offsetWidth || fullW;
-      const barH = bar.offsetHeight || 58;
+      bar.style.setProperty("max-width", `${fullW}px`, "important");
+      const barW = Math.min(fullW, bar.offsetWidth || fullW);
+      const barH = bar.offsetHeight || 56;
       const top = Math.max(8, Math.min((window.innerHeight || 800) - barH - 8, r.bottom - barH - 48));
-      const left = Math.max(8, Math.min((window.innerWidth || 1280) - barW - 8, r.left + 12));
+      const left = Math.max(8, Math.min((window.innerWidth || 1280) - barW - 8, r.left + (r.width - barW) / 2));
       bar.style.setProperty("top", `${Math.round(top)}px`, "important");
       bar.style.setProperty("left", `${Math.round(left)}px`, "important");
     }

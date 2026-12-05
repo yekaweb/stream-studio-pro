@@ -5,6 +5,7 @@ import { normalizeWatchlistItem, buildWatchlistChannelUrl } from '../src/shared/
 import { stripTrackingParams } from '../src/shared/frame_snapper.js';
 import { resolveAccentColor } from '../src/shared/theme_prefs.js';
 import { rankVideoCandidates } from '../src/shared/live_recorder.js';
+import { extractMediaRouteKey } from '../src/shared/pip_shield.js';
 
 test('formatSrtTimestamp and buildChatSrt format live chat messages accurately', () => {
   assert.equal(formatSrtTimestamp(0), '00:00:00,000');
@@ -65,4 +66,14 @@ test('rankVideoCandidates always prioritizes on-screen live video over off-scree
 
   const ranked2 = rankVideoCandidates([offscreenPreload, onscreenBuffering, onscreenActive]);
   assert.equal(ranked2[0].id, 'onscreen_active');
+});
+
+test('extractMediaRouteKey distinguishes same post/reel vs different reel vs DMs', () => {
+  assert.equal(extractMediaRouteKey('https://www.instagram.com/p/Dgh_BJxtg1L/'), 'ig:media:Dgh_BJxtg1L');
+  assert.equal(extractMediaRouteKey('https://www.instagram.com/reel/Dgh_BJxtg1L/?igsh=abc'), 'ig:media:Dgh_BJxtg1L');
+  assert.equal(extractMediaRouteKey('https://www.instagram.com/reels/XYZ999/'), 'ig:media:XYZ999');
+  assert.equal(extractMediaRouteKey('https://www.instagram.com/direct/inbox/'), null);
+  assert.equal(extractMediaRouteKey('https://www.instagram.com/direct/t/123456/'), null);
+  assert.equal(extractMediaRouteKey('https://www.tiktok.com/@creator/video/7123456789'), 'tt:video:7123456789');
+  assert.equal(extractMediaRouteKey('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'yt:watch:dQw4w9WgXcQ');
 });

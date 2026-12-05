@@ -1678,18 +1678,26 @@ ${author}: ${text}`);
         return;
       }
       const isMiddleLeft = activeMeta?.placement === "middle-left";
-      const isBottom = activeMeta?.placement === "bottom-left";
-      const useMediaBox = isMiddleLeft || isBottom;
+      const isBottomLeft = activeMeta?.placement === "bottom-left";
+      const isBottomCenter = activeMeta?.placement === "bottom-center";
+      const useMediaBox = isMiddleLeft || isBottomLeft || isBottomCenter;
       const box = useMediaBox ? getMediaBounds(activeCard) : r;
-      if (useMediaBox) {
+      if (isBottomCenter) {
+        overlay.style.setProperty("max-width", `${Math.max(150, Math.round(box.width - 24))}px`, "important");
+        overlay.style.setProperty("justify-content", "center", "important");
+      } else if (useMediaBox) {
         overlay.style.setProperty("max-width", `${Math.max(150, Math.round(box.width - 54))}px`, "important");
+        overlay.style.removeProperty("justify-content");
       } else {
         overlay.style.removeProperty("max-width");
+        overlay.style.removeProperty("justify-content");
       }
       const barH = overlay.offsetHeight || 32;
-      const rawTop = isMiddleLeft ? box.top + (box.height - barH) / 2 : isBottom ? box.bottom - barH - 14 : box.top + 10;
+      const barW = overlay.offsetWidth || 160;
+      const rawTop = isMiddleLeft ? box.top + (box.height - barH) / 2 : isBottomLeft || isBottomCenter ? box.bottom - barH - 14 : box.top + 10;
+      const rawLeft = isBottomCenter ? box.left + (box.width - barW) / 2 : box.left + 10;
       const top = Math.max(8, Math.min((window.innerHeight || 800) - barH - 8, rawTop));
-      const left = Math.max(8, Math.min((window.innerWidth || 1280) - 220, box.left + 10));
+      const left = Math.max(8, Math.min((window.innerWidth || 1280) - barW - 8, rawLeft));
       overlay.style.setProperty("top", `${Math.round(top)}px`, "important");
       overlay.style.setProperty("left", `${Math.round(left)}px`, "important");
       overlay.style.setProperty("right", "auto", "important");
@@ -2567,7 +2575,7 @@ ${author}: ${text}`);
             return {
               itemId: shortcode,
               isMulti: isCarousel,
-              placement: "middle-left",
+              placement: "bottom-center",
               singleLabel: isCarousel ? "This Slide" : "Save HD",
               singleTitle: "Fetch & download full video/photo without opening",
               skipHoverBadge: true,
@@ -2581,7 +2589,7 @@ ${author}: ${text}`);
           return {
             itemId: shortcode,
             isMulti: isCarousel,
-            placement: "middle-left",
+            placement: "bottom-center",
             singleLabel: isCarousel ? "This Slide" : "Save HD",
             multiLabel
           };

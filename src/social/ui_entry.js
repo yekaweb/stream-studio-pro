@@ -463,7 +463,7 @@ if (!window.__sspSocialUiInitialized) {
           return {
             itemId: shortcode,
             isMulti: isCarousel,
-            placement: 'middle-left',
+            placement: 'bottom-center',
             singleLabel: isCarousel ? 'This Slide' : 'Save HD',
             singleTitle: 'Fetch & download full video/photo without opening',
             skipHoverBadge: true,
@@ -477,7 +477,7 @@ if (!window.__sspSocialUiInitialized) {
         return {
           itemId: shortcode,
           isMulti: isCarousel,
-          placement: 'middle-left',
+          placement: 'bottom-center',
           singleLabel: isCarousel ? 'This Slide' : 'Save HD',
           multiLabel
         };

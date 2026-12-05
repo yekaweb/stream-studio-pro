@@ -462,7 +462,7 @@ if (adapter && !window.__sspPlatformUiInitialized) {
             return {
               itemId,
               isMulti,
-              placement: 'middle-left',
+              placement: 'bottom-center',
               singleLabel: 'Original HD',
               singleTitle: 'Fetch & download full-size original from Pinterest',
               skipHoverBadge: true,
@@ -487,7 +487,7 @@ if (adapter && !window.__sspPlatformUiInitialized) {
             return {
               itemId,
               isMulti: true,
-              placement: 'middle-left',
+              placement: 'bottom-center',
               singleLabel: 'Save HD',
               singleTitle: 'Download best available video/cover',
               multiLabel: 'Qualities'

@@ -71,10 +71,10 @@ test('normalizeHistoryEntry sanitizes fields and validates URLs', () => {
   assert.equal(safe.sourceUrl, '');
 });
 
-test('SUPPORTED_PLATFORMS_META covers all 24 dedicated platforms', () => {
-  assert.equal(SUPPORTED_PLATFORMS_META.length, 24);
+test('SUPPORTED_PLATFORMS_META covers all 25 dedicated platforms', () => {
+  assert.equal(SUPPORTED_PLATFORMS_META.length, 25);
   const ids = new Set(SUPPORTED_PLATFORMS_META.map((p) => p.id));
-  for (const req of ['youtube', 'instagram', 'tiktok', 'whatsapp', 'x', 'twitch', 'kick', 'trovo', 'bigo', 'rumble', 'soop', 'chzzk', 'discord', 'steam']) {
+  for (const req of ['youtube', 'instagram', 'tiktok', 'whatsapp', 'x', 'twitch', 'kick', 'trovo', 'bigo', 'rumble', 'soop', 'chzzk', 'discord', 'steam', 'suno']) {
     assert.ok(ids.has(req), `Missing ${req}`);
   }
 });

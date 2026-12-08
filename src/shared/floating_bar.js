@@ -524,7 +524,8 @@ export function initCardHoverOverlay({
     const barW = overlay.offsetWidth || 160;
     const vcBar = document.getElementById('sspVideoControlBar');
     const hasActiveScrubber = Boolean(vcBar && vcBar.classList.contains('visible') && activeCard?.querySelector?.('video'));
-    const bottomOffset = hasActiveScrubber ? ((vcBar.offsetHeight || 58) + 60) : 14;
+    const customBottom = Number.isFinite(activeMeta?.bottomOffset) ? activeMeta.bottomOffset : 14;
+    const bottomOffset = hasActiveScrubber ? Math.max(customBottom, (vcBar.offsetHeight || 58) + 60) : customBottom;
     const rawTop = isMiddleLeft
       ? (box.top + (box.height - barH) / 2)
       : ((isBottomLeft || isBottomCenter) ? (box.bottom - barH - bottomOffset) : (box.top + 10));

@@ -81,7 +81,9 @@
     "https://*.googlevideo.com/*",
     "https://*.ytimg.com/*",
     "https://yt3.ggpht.com/*",
-    "https://*.googleusercontent.com/*"
+    "https://*.googleusercontent.com/*",
+    "https://*.suno.com/*",
+    "https://*.suno.ai/*"
   ],
   "background": {
     "service_worker": "background/background.js"
@@ -158,7 +160,9 @@
         "https://steamcommunity.com/*",
         "https://store.steampowered.com/*",
         "https://*.youtube.com/*",
-        "https://youtu.be/*"
+        "https://youtu.be/*",
+        "https://*.suno.com/*",
+        "https://*.suno.ai/*"
       ],
       "js": ["content/platforms/platforms_tap_main.js"],
       "world": "MAIN",
@@ -194,7 +198,9 @@
         "https://steamcommunity.com/*",
         "https://store.steampowered.com/*",
         "https://*.youtube.com/*",
-        "https://youtu.be/*"
+        "https://youtu.be/*",
+        "https://*.suno.com/*",
+        "https://*.suno.ai/*"
       ],
       "js": ["content/platforms/platforms_ui_isolated.js"],
       "css": ["content/social/social_overlay.css"],

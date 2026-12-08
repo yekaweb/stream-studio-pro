@@ -25,7 +25,8 @@
     { id: "bale", name: "Bale Web", badge: "BL", category: "Calls & Chat", url: "https://web.bale.ai/" },
     { id: "eitaa", name: "Eitaa Web", badge: "ET", category: "Calls & Chat", url: "https://web.eitaa.com/" },
     { id: "tinder", name: "Tinder Web", badge: "TN", category: "Profiles", url: "https://tinder.com/" },
-    { id: "badoo", name: "Badoo Web", badge: "BD", category: "Profiles", url: "https://badoo.com/" }
+    { id: "badoo", name: "Badoo Web", badge: "BD", category: "Profiles", url: "https://badoo.com/" },
+    { id: "suno", name: "Suno", badge: "SN", category: "Audio & Music", url: "https://suno.com/" }
   ];
 
   // src/shared/sanitize.js

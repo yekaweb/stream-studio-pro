@@ -3,6 +3,7 @@ import { LruMap } from '../shared/lru_map.js';
 import { createLogger } from '../shared/logger.js';
 import { installPiPPlaybackShield } from '../shared/pip_shield.js';
 import { resolveAdapterForHost } from './registry.js';
+import { extractSunoRecordFromAudioUrl } from './adapters/suno.js';
 
 const log = createLogger('platform-main');
 const adapter = resolveAdapterForHost(window.location.hostname);
@@ -72,6 +73,13 @@ if (adapter && !window.__sspPlatformMainInitialized) {
         const response = await origFetch(...args);
         try {
           const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+          if (typeof adapter.onNetworkUrl === 'function') {
+            adapter.onNetworkUrl(reqUrl);
+          }
+          if (adapter.id === 'suno') {
+            const audioRec = extractSunoRecordFromAudioUrl(reqUrl);
+            if (audioRec) recordsById.set(audioRec.id, recordsById.get(audioRec.id) || audioRec);
+          }
           if (adapter.apiPatterns.some((p) => reqUrl.includes(p))) {
             const ct = (response.headers?.get('content-type') || '').toLowerCase();
             if (response.ok && response.body && !response.bodyUsed && ct.includes('json')) {
@@ -96,6 +104,13 @@ if (adapter && !window.__sspPlatformMainInitialized) {
       };
       XMLHttpRequest.prototype.send = function (...args) {
         const u = this.__sspPlUrl || '';
+        if (typeof adapter.onNetworkUrl === 'function') {
+          adapter.onNetworkUrl(u);
+        }
+        if (adapter.id === 'suno') {
+          const audioRec = extractSunoRecordFromAudioUrl(u);
+          if (audioRec) recordsById.set(audioRec.id, recordsById.get(audioRec.id) || audioRec);
+        }
         if (adapter.apiPatterns.some((p) => u.includes(p))) {
           this.addEventListener('load', () => {
             if (!this.responseType || this.responseType === 'text') tryParseText(this.responseText);
@@ -106,6 +121,20 @@ if (adapter && !window.__sspPlatformMainInitialized) {
     } catch (err) {
       log.warn(`XHR tap unavailable on ${adapter.id}`, err);
     }
+  }
+
+  if (adapter.id === 'suno') {
+    document.addEventListener('play', (e) => {
+      const target = e.target;
+      if (target?.tagName === 'AUDIO') {
+        const src = target.currentSrc || target.src || '';
+        const audioRec = extractSunoRecordFromAudioUrl(src);
+        if (audioRec && !recordsById.has(audioRec.id)) {
+          recordsById.set(audioRec.id, audioRec);
+          scheduleNotify();
+        }
+      }
+    }, true);
   }
 
   if (document.readyState === 'loading') {
@@ -120,8 +149,8 @@ if (adapter && !window.__sspPlatformMainInitialized) {
       scanSsrScripts();
       let rec = itemId ? recordsById.get(itemId) : null;
       const needsUpgrade = rec && rec.items?.[0]?.kind === 'image' && rec.items[0].isExactOriginal === false;
-      const needsMulti = Boolean(payload.preferMulti && rec && (!rec.items || rec.items.length <= 1));
-      if ((!rec || needsUpgrade || needsMulti) && itemId && typeof adapter.resolveOnDemand === 'function') {
+      const needsMulti = Boolean(payload.preferMulti && rec && (adapter.alwaysResolveMulti || !rec.items || rec.items.length <= 1));
+      if ((!rec || needsUpgrade || needsMulti || payload.forceResolve) && itemId && typeof adapter.resolveOnDemand === 'function') {
         const fresh = await adapter.resolveOnDemand(itemId);
         if (fresh?.id) {
           rec = fresh;

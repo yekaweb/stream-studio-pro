@@ -47,10 +47,11 @@ if (adapter && !window.__sspPlatformUiInitialized) {
   const inflightResolveById = new Map();
   const pinSlideCountById = new Map();
 
-  function resolveItemCached(itemId, { preferMulti = false } = {}) {
-    if (!itemId) return requestMain('PL_CMD_RESOLVE_ITEM', { itemId: '', preferMulti });
-    if (!preferMulti && inflightResolveById.has(itemId)) return inflightResolveById.get(itemId);
-    const p = requestMain('PL_CMD_RESOLVE_ITEM', { itemId, preferMulti })
+  function resolveItemCached(itemId, { preferMulti = false, forceResolve = false } = {}) {
+    const timeoutMs = (preferMulti || forceResolve) ? 12000 : 7000;
+    if (!itemId) return requestMain('PL_CMD_RESOLVE_ITEM', { itemId: '', preferMulti, forceResolve }, timeoutMs);
+    if (!preferMulti && !forceResolve && inflightResolveById.has(itemId)) return inflightResolveById.get(itemId);
+    const p = requestMain('PL_CMD_RESOLVE_ITEM', { itemId, preferMulti, forceResolve }, timeoutMs)
       .then((res) => {
         const count = res?.ok ? (res.data?.items?.length || 0) : 0;
         if (count > 0) pinSlideCountById.set(itemId, count);
@@ -215,6 +216,11 @@ if (adapter && !window.__sspPlatformUiInitialized) {
     return raw === 'jpeg' ? 'jpg' : raw;
   }
 
+  function inferAudioExt(url) {
+    const m = String(url || '').match(/\.(mp3|wav|m4a|ogg|aac|flac|opus)(?:[?#]|$)/i);
+    return m ? m[1].toLowerCase() : 'mp3';
+  }
+
   async function downloadPlatformItem(item, meta) {
     const folder = buildTargetFolder(meta.username);
     const filename = buildDescriptiveFilename({
@@ -226,14 +232,14 @@ if (adapter && !window.__sspPlatformUiInitialized) {
       mediaKind: item.kind || 'video',
       postedAt: item.takenAt || meta.postedAt || 0,
       code: meta.code || item.pk || '',
-      ext: item.ext || (item.kind === 'video' ? 'mp4' : inferImageExt(item.url)),
+      ext: item.ext || (item.kind === 'video' ? 'mp4' : (item.kind === 'audio' ? inferAudioExt(item.url) : inferImageExt(item.url))),
       template: prefs.filenameTemplate
     });
 
     const tryBlobDownload = async (targetUrl = item.url, overrideFilename = filename) => {
       let fetchHost = '';
       try { fetchHost = new URL(targetUrl, window.location.href).hostname; } catch (err) { log.debug('URL parse skipped', err); }
-      const isCdn = /(^|\.)pinimg\.com$/i.test(fetchHost);
+      const isCdn = /(^|\.)(pinimg\.com|googlevideo\.com|ytimg\.com|suno\.ai)$/i.test(fetchHost);
       const r = await fetch(targetUrl, { credentials: isCdn ? 'omit' : 'include' });
       if (!r.ok) return null;
       const ct = (r.headers.get('content-type') || '').toLowerCase();
@@ -253,7 +259,7 @@ if (adapter && !window.__sspPlatformUiInitialized) {
           folder,
           platform: adapter.name,
           username: meta.username || adapter.id,
-          kind: item.kind === 'image' ? 'photo' : 'video',
+          kind: item.kind === 'image' ? 'photo' : (item.kind === 'audio' ? 'audio' : 'video'),
           bytes: blob.size,
           sourceUrl: targetUrl
         }
@@ -286,6 +292,9 @@ if (adapter && !window.__sspPlatformUiInitialized) {
         if (resBlob) return resBlob;
       } catch (err) {
         log.debug('In-page blob download fell back to downloads API', err);
+      }
+      if (/\.googlevideo\.com\//i.test(String(item.url || ''))) {
+        return { ok: false, error: 'YouTube blocked direct download for this stream. Try another quality or use Record Stream.', filename, folder };
       }
     }
 
@@ -346,6 +355,157 @@ if (adapter && !window.__sspPlatformUiInitialized) {
         return;
       }
 
+      if (actionMode === 'picker' && adapter.alwaysResolveMulti) {
+        const modal = openPickerModal({
+          title: `${adapter.name}: ${fallbackUser}`,
+          subtitle: 'Scanning all available qualities...',
+          username: fallbackUser,
+          typeTag: 'video',
+          code: itemId,
+          postedAt: 0,
+          items: [],
+          folderPreview: buildTargetFolder(fallbackUser),
+          onDownloadItem: downloadPlatformItem,
+          onToast: showToast,
+          onShowFile: (fileName) => sendBg({ type: 'SHOW_LAST_DOWNLOAD_BY_NAME', fileName }),
+          isLoading: true,
+          loadingText: 'Searching all available qualities for this video...',
+          defaultSelectRecommended: true
+        });
+
+        if (adapter.id === 'suno' && actionMode === 'picker' && !itemId) {
+        const allRes = await requestMain('PL_CMD_GET_ALL', {}, 5000);
+        const allRecs = Array.isArray(allRes?.data) ? allRes.data : [];
+        const songItems = [];
+        allRecs.forEach((r) => {
+          const audioItem = r?.items?.find((it) => it.kind === 'audio') || r?.items?.[0];
+          if (audioItem?.url) {
+            songItems.push({
+              ...audioItem,
+              index: songItems.length,
+              label: r.title || audioItem.label || `Track ${songItems.length + 1}`
+            });
+          }
+        });
+        if (songItems.length === 0) {
+          const domRec = adapter.extractDomFallback(document, '', fallbackUser);
+          if (domRec?.items?.length) songItems.push(...domRec.items);
+        }
+        if (songItems.length > 0) {
+          openPickerModal({
+            title: `Suno Library (${songItems.length} Tracks)`,
+            subtitle: 'Select tracks to download as MP3 or ZIP',
+            username: fallbackUser,
+            typeTag: 'audio',
+            code: 'library',
+            postedAt: 0,
+            items: songItems,
+            folderPreview: buildTargetFolder(fallbackUser),
+            onDownloadItem: downloadPlatformItem,
+            onToast: showToast,
+            onShowFile: (fileName) => sendBg({ type: 'SHOW_LAST_DOWNLOAD_BY_NAME', fileName })
+          });
+          return;
+        }
+      }
+
+      if (adapter.id === 'suno' && actionMode === 'single' && !itemId) {
+        const playingAudio = Array.from(document.querySelectorAll('audio')).find((a) => !a.paused && (a.currentSrc || a.src));
+        if (playingAudio) {
+          const domPlaying = adapter.extractDomFallback(playingAudio.parentElement || document, '', fallbackUser);
+          if (domPlaying?.items?.length) {
+            const dlPlaying = await downloadPlatformItem(domPlaying.items[0], {
+              username: domPlaying.username || fallbackUser,
+              typeTag: 'audio',
+              code: domPlaying.id,
+              postedAt: domPlaying.takenAt || 0,
+              totalCount: 1
+            });
+            if (dlPlaying.ok) {
+              showToast(`Saved ${dlPlaying.filename}`, 'success', 'Show File', () => sendBg({ type: 'SHOW_LAST_DOWNLOAD_BY_NAME', fileName: dlPlaying.filename }));
+              return;
+            }
+          }
+        }
+      }
+
+      let rec = null;
+        if (adapter.apiPatterns?.length > 0 || typeof adapter.resolveOnDemand === 'function') {
+          const res = await resolveItemCached(itemId, { preferMulti: true, forceResolve: true });
+          if (res?.ok && res.data) rec = res.data;
+        }
+        if (!rec?.items?.length) {
+          rec = adapter.extractDomFallback(targetCard || document, itemId, fallbackUser);
+        }
+        const items = rec?.items || [];
+        const resolvedUser = rec?.username || fallbackUser;
+        const resolvedTag = items.length > 1 ? 'carousel' : (rec?.postType || items[0]?.kind || 'video');
+        modal?.updateItems(items, {
+          isLoading: false,
+          subtitle: items.length > 0 ? `${items.length} available qualities & media` : 'No qualities found',
+          username: resolvedUser,
+          code: rec?.id || itemId,
+          typeTag: resolvedTag
+        });
+        return;
+      }
+
+      if (adapter.id === 'suno' && actionMode === 'picker' && !itemId) {
+        const allRes = await requestMain('PL_CMD_GET_ALL', {}, 5000);
+        const allRecs = Array.isArray(allRes?.data) ? allRes.data : [];
+        const songItems = [];
+        allRecs.forEach((r) => {
+          const audioItem = r?.items?.find((it) => it.kind === 'audio') || r?.items?.[0];
+          if (audioItem?.url) {
+            songItems.push({
+              ...audioItem,
+              index: songItems.length,
+              label: r.title || audioItem.label || `Track ${songItems.length + 1}`
+            });
+          }
+        });
+        if (songItems.length === 0) {
+          const domRec = adapter.extractDomFallback(document, '', fallbackUser);
+          if (domRec?.items?.length) songItems.push(...domRec.items);
+        }
+        if (songItems.length > 0) {
+          openPickerModal({
+            title: `Suno Library (${songItems.length} Tracks)`,
+            subtitle: 'Select tracks to download as MP3 or ZIP',
+            username: fallbackUser,
+            typeTag: 'audio',
+            code: 'library',
+            postedAt: 0,
+            items: songItems,
+            folderPreview: buildTargetFolder(fallbackUser),
+            onDownloadItem: downloadPlatformItem,
+            onToast: showToast,
+            onShowFile: (fileName) => sendBg({ type: 'SHOW_LAST_DOWNLOAD_BY_NAME', fileName })
+          });
+          return;
+        }
+      }
+
+      if (adapter.id === 'suno' && actionMode === 'single' && !itemId) {
+        const playingAudio = Array.from(document.querySelectorAll('audio')).find((a) => !a.paused && (a.currentSrc || a.src));
+        if (playingAudio) {
+          const domPlaying = adapter.extractDomFallback(playingAudio.parentElement || document, '', fallbackUser);
+          if (domPlaying?.items?.length) {
+            const dlPlaying = await downloadPlatformItem(domPlaying.items[0], {
+              username: domPlaying.username || fallbackUser,
+              typeTag: 'audio',
+              code: domPlaying.id,
+              postedAt: domPlaying.takenAt || 0,
+              totalCount: 1
+            });
+            if (dlPlaying.ok) {
+              showToast(`Saved ${dlPlaying.filename}`, 'success', 'Show File', () => sendBg({ type: 'SHOW_LAST_DOWNLOAD_BY_NAME', fileName: dlPlaying.filename }));
+              return;
+            }
+          }
+        }
+      }
+
       let rec = null;
       if (adapter.apiPatterns?.length > 0 || typeof adapter.resolveOnDemand === 'function') {
         const res = await resolveItemCached(itemId, { preferMulti: actionMode === 'picker' });
@@ -388,7 +548,7 @@ if (adapter && !window.__sspPlatformUiInitialized) {
       }
 
       const typeTag = rec.items.length > 1 ? 'carousel' : (rec.postType || rec.items[0].kind || 'post');
-      if (actionMode === 'picker' && rec.items.length > 1) {
+      if (actionMode === 'picker' && (rec.items.length > 1 || adapter.id === 'youtube')) {
         openPickerModal({
           title: `${adapter.name}: ${rec.username}`,
           subtitle: `${rec.items.length} media items`,
@@ -400,7 +560,8 @@ if (adapter && !window.__sspPlatformUiInitialized) {
           folderPreview: buildTargetFolder(rec.username),
           onDownloadItem: downloadPlatformItem,
           onToast: showToast,
-          onShowFile: (fileName) => sendBg({ type: 'SHOW_LAST_DOWNLOAD_BY_NAME', fileName })
+          onShowFile: (fileName) => sendBg({ type: 'SHOW_LAST_DOWNLOAD_BY_NAME', fileName }),
+          defaultSelectRecommended: adapter.id === 'youtube'
         });
         return;
       }
@@ -447,8 +608,19 @@ if (adapter && !window.__sspPlatformUiInitialized) {
       downloadSvg: DOWNLOAD_SVG,
       stackSvg: STACK_SVG,
       getCardMeta: (card) => {
-        if (!card.querySelector('video, img, shreddit-player, shreddit-player-2, gallery-carousel')) return null;
+        if (!card.querySelector('video, audio, img, a[href*="/song/"], shreddit-player, shreddit-player-2, gallery-carousel')) return null;
+        if (adapter.id === 'suno' && card.querySelectorAll('a[href*="/song/"]').length > 2) return null;
         const itemId = adapter.extractIdFromCard(card);
+        if (adapter.id === 'suno') {
+          if (!itemId && !card.querySelector('audio[src]')) return null;
+          return {
+            itemId,
+            isMulti: false,
+            placement: 'bottom-right',
+            singleLabel: 'Save Audio',
+            singleTitle: 'Download this Suno track directly'
+          };
+        }
         if (adapter.id === 'pinterest') {
           const pinImg = card.querySelector('img[src*="i.pinimg.com"]');
           const hasVideo = Boolean(card.querySelector('video'));
@@ -484,10 +656,17 @@ if (adapter && !window.__sspPlatformUiInitialized) {
         if (adapter.id === 'youtube') {
           const isBackstage = card.matches?.('ytd-backstage-post-thread-renderer');
           if (!isBackstage) {
+            const isShortsPlayer = Boolean(
+              card.matches?.('ytd-reel-video-renderer') ||
+              card.closest?.('ytd-reel-video-renderer') ||
+              (card.id === 'movie_player' && window.location.pathname.startsWith('/shorts/'))
+            );
+            const isWatchPlayer = Boolean(card.id === 'movie_player' && !isShortsPlayer);
             return {
               itemId,
               isMulti: true,
               placement: 'bottom-center',
+              bottomOffset: isShortsPlayer ? 148 : (isWatchPlayer ? 82 : 24),
               singleLabel: 'Save HD',
               singleTitle: 'Download best available video/cover',
               multiLabel: 'Qualities'

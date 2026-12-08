@@ -503,6 +503,58 @@
   border-radius: 99px !important;
 }
 
+.dig-modal-loading {
+  grid-column: 1 / -1 !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+  padding: 12px 14px !important;
+  border-radius: 10px !important;
+  background: #18181b !important;
+  border: 1px solid #2a2a30 !important;
+  color: #e4e4e7 !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+}
+
+.dig-spinner {
+  width: 16px !important;
+  height: 16px !important;
+  border-radius: 50% !important;
+  border: 2px solid rgba(255, 255, 255, 0.2) !important;
+  border-top-color: #34d399 !important;
+  animation: digSpin 0.75s linear infinite !important;
+  flex-shrink: 0 !important;
+}
+
+@keyframes digSpin {
+  to { transform: rotate(360deg); }
+}
+
+.dig-modal-empty {
+  grid-column: 1 / -1 !important;
+  padding: 28px 16px !important;
+  text-align: center !important;
+  color: #a1a1aa !important;
+  font-size: 13px !important;
+  line-height: 1.5 !important;
+}
+
+.dig-slide-badges {
+  display: flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+}
+
+.dig-slide-rec {
+  padding: 2px 6px !important;
+  border-radius: 6px !important;
+  font-size: 10px !important;
+  font-weight: 800 !important;
+  color: #052e16 !important;
+  background: #34d399 !important;
+}
+
 .dig-slide-card {
   position: relative !important;
   border-radius: 10px !important;

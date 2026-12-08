@@ -10,6 +10,7 @@ import { tinderAdapter, badooAdapter } from './adapters/dating.js';
 import { trovoAdapter, bigoAdapter, rumbleAdapter, soopAdapter, chzzkAdapter } from './adapters/gaming_live.js';
 import { discordAdapter, steamAdapter } from './adapters/discord_steam.js';
 import { youtubeAdapter } from './adapters/youtube.js';
+import { sunoAdapter } from './adapters/suno.js';
 
 export const ALL_PLATFORM_ADAPTERS = [
   xAdapter,
@@ -32,7 +33,8 @@ export const ALL_PLATFORM_ADAPTERS = [
   chzzkAdapter,
   discordAdapter,
   steamAdapter,
-  youtubeAdapter
+  youtubeAdapter,
+  sunoAdapter
 ];
 
 export function resolveAdapterForHost(hostname) {

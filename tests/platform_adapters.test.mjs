@@ -17,9 +17,10 @@ import {
   extractRumbleRecordsFromJson
 } from '../src/platforms/adapters/gaming_live.js';
 import { discordAdapter, steamAdapter, extractDiscordRecordsFromJson } from '../src/platforms/adapters/discord_steam.js';
-import { youtubeAdapter, extractYouTubeRecordsFromJson } from '../src/platforms/adapters/youtube.js';
+import { youtubeAdapter, extractYouTubeRecordsFromJson, mergeYouTubeRecords } from '../src/platforms/adapters/youtube.js';
+import { sunoAdapter, extractSunoRecordsFromJson, extractSunoRecordFromAudioUrl } from '../src/platforms/adapters/suno.js';
 
-test('resolveAdapterForHost matches all 21 dedicated registry adapters and returns null for unknown hosts', () => {
+test('resolveAdapterForHost matches all 22 dedicated registry adapters and returns null for unknown hosts', () => {
   const cases = [
     ['x.com', 'x'],
     ['mobile.twitter.com', 'x'],
@@ -48,7 +49,9 @@ test('resolveAdapterForHost matches all 21 dedicated registry adapters and retur
     ['steamcommunity.com', 'steam'],
     ['store.steampowered.com', 'steam'],
     ['www.youtube.com', 'youtube'],
-    ['youtu.be', 'youtube']
+    ['youtu.be', 'youtube'],
+    ['suno.com', 'suno'],
+    ['app.suno.ai', 'suno']
   ];
   for (const [host, expectedId] of cases) {
     assert.equal(resolveAdapterForHost(host)?.id, expectedId, `Expected ${host} -> ${expectedId}`);
@@ -398,4 +401,62 @@ test('youtubeAdapter parses watch, live, shorts, community posts, and player JSO
   assert.equal(playerRecs[0].username, 'LinusTechTips');
   assert.equal(playerRecs[0].items[0].kind, 'video');
   assert.equal(playerRecs[0].items[0].url, 'https://rr1.googlevideo.com/720.mp4');
+  assert.equal(youtubeAdapter.alwaysResolveMulti, true);
+
+  const webRecs = extractYouTubeRecordsFromJson({
+    videoDetails: { videoId: 'vid12345678', author: 'Cookie Guys' },
+    streamingData: {
+      formats: [{ itag: 18, height: 360, bitrate: 500000, mimeType: 'video/mp4', url: 'https://rr1.googlevideo.com/360.mp4' }]
+    }
+  });
+  const iosRecs = extractYouTubeRecordsFromJson({
+    videoDetails: { videoId: 'vid12345678', author: 'Cookie Guys' },
+    streamingData: {
+      adaptiveFormats: [
+        { itag: 137, height: 1080, fps: 60, bitrate: 3800000, mimeType: 'video/mp4', url: 'https://rr1.googlevideo.com/1080.mp4' },
+        { itag: 136, height: 720, bitrate: 1900000, mimeType: 'video/mp4', url: 'https://rr1.googlevideo.com/720.mp4' },
+        { itag: 140, bitrate: 128000, mimeType: 'audio/mp4', url: 'https://rr1.googlevideo.com/audio.m4a' }
+      ]
+    }
+  });
+  const merged = mergeYouTubeRecords([...webRecs, ...iosRecs], 'vid12345678');
+  assert.ok(merged);
+  assert.equal(merged.items[0].height, 1080);
+  assert.equal(merged.items[0].recommended, true);
+  assert.ok(merged.items.some((it) => it.height === 720));
+  assert.ok(merged.items.some((it) => it.height === 360 && it.isCombined));
+  assert.ok(merged.items.some((it) => it.ext === 'm4a'));
+  assert.ok(merged.items.some((it) => it.kind === 'image'));
+});
+
+test('sunoAdapter parses song routes, feed JSON, and direct audio CDN URLs', () => {
+  assert.deepEqual(sunoAdapter.parseRoute('/song/12345678-abcd-1234-abcd-123456789abc'), {
+    kind: 'post',
+    username: 'suno',
+    itemId: '12345678-abcd-1234-abcd-123456789abc'
+  });
+  assert.equal(sunoAdapter.parseRoute('/create').kind, 'feed');
+
+  const recs = extractSunoRecordsFromJson({
+    clips: [{
+      id: '12345678-abcd-1234-abcd-123456789abc',
+      title: 'Neon Horizon',
+      handle: 'synthwave_maker',
+      audio_url: 'https://cdn1.suno.ai/12345678-abcd-1234-abcd-123456789abc.mp3',
+      video_url: 'https://cdn1.suno.ai/12345678-abcd-1234-abcd-123456789abc.mp4',
+      image_large_url: 'https://cdn2.suno.ai/image_12345678.jpeg',
+      created_at: '2026-12-08T10:00:00Z'
+    }]
+  });
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].username, 'synthwave_maker');
+  assert.equal(recs[0].items[0].kind, 'audio');
+  assert.equal(recs[0].items[0].ext, 'mp3');
+  assert.equal(recs[0].items[1].kind, 'video');
+  assert.equal(recs[0].items[2].kind, 'image');
+
+  const direct = extractSunoRecordFromAudioUrl('https://cdn1.suno.ai/abcdef12-3456-7890-abcd-ef1234567890.mp3');
+  assert.ok(direct);
+  assert.equal(direct.id, 'abcdef12-3456-7890-abcd-ef1234567890');
+  assert.equal(direct.items[0].kind, 'audio');
 });

@@ -605,7 +605,8 @@
     { id: "bale", name: "Bale Web", badge: "BL", category: "Calls & Chat", url: "https://web.bale.ai/" },
     { id: "eitaa", name: "Eitaa Web", badge: "ET", category: "Calls & Chat", url: "https://web.eitaa.com/" },
     { id: "tinder", name: "Tinder Web", badge: "TN", category: "Profiles", url: "https://tinder.com/" },
-    { id: "badoo", name: "Badoo Web", badge: "BD", category: "Profiles", url: "https://badoo.com/" }
+    { id: "badoo", name: "Badoo Web", badge: "BD", category: "Profiles", url: "https://badoo.com/" },
+    { id: "suno", name: "Suno", badge: "SN", category: "Audio & Music", url: "https://suno.com/" }
   ];
 
   // src/platforms/adapters/x.js
@@ -2415,6 +2416,100 @@
   // src/platforms/adapters/youtube.js
   var log3 = createLogger("youtube");
   var scannedGlobals = /* @__PURE__ */ new WeakSet();
+  var capturedStreamsByItag = /* @__PURE__ */ new Map();
+  var ITAG_META = {
+    18: { height: 360, fps: 30, ext: "mp4", isCombined: true, isAudio: false, label: "360p · MP4 (Video+Audio)" },
+    22: { height: 720, fps: 30, ext: "mp4", isCombined: true, isAudio: false, label: "720p · MP4 (Video+Audio)" },
+    133: { height: 240, fps: 30, ext: "mp4", isCombined: false, isAudio: false, label: "240p · MP4 (Video Only)" },
+    134: { height: 360, fps: 30, ext: "mp4", isCombined: false, isAudio: false, label: "360p · MP4 (Video Only)" },
+    135: { height: 480, fps: 30, ext: "mp4", isCombined: false, isAudio: false, label: "480p · MP4 (Video Only)" },
+    136: { height: 720, fps: 30, ext: "mp4", isCombined: false, isAudio: false, label: "720p · MP4 (Video Only)" },
+    137: { height: 1080, fps: 30, ext: "mp4", isCombined: false, isAudio: false, label: "1080p · MP4 (Video Only)" },
+    160: { height: 144, fps: 30, ext: "mp4", isCombined: false, isAudio: false, label: "144p · MP4 (Video Only)" },
+    298: { height: 720, fps: 60, ext: "mp4", isCombined: false, isAudio: false, label: "720p60 · MP4 (Video Only)" },
+    299: { height: 1080, fps: 60, ext: "mp4", isCombined: false, isAudio: false, label: "1080p60 · MP4 (Video Only)" },
+    394: { height: 144, fps: 30, ext: "mp4", isCombined: false, isAudio: false, label: "144p · AV1 MP4 (Video Only)" },
+    395: { height: 240, fps: 30, ext: "mp4", isCombined: false, isAudio: false, label: "240p · AV1 MP4 (Video Only)" },
+    396: { height: 360, fps: 30, ext: "mp4", isCombined: false, isAudio: false, label: "360p · AV1 MP4 (Video Only)" },
+    397: { height: 480, fps: 30, ext: "mp4", isCombined: false, isAudio: false, label: "480p · AV1 MP4 (Video Only)" },
+    398: { height: 720, fps: 60, ext: "mp4", isCombined: false, isAudio: false, label: "720p · AV1 MP4 (Video Only)" },
+    399: { height: 1080, fps: 60, ext: "mp4", isCombined: false, isAudio: false, label: "1080p · AV1 MP4 (Video Only)" },
+    400: { height: 1440, fps: 60, ext: "mp4", isCombined: false, isAudio: false, label: "1440p · AV1 MP4 (Video Only)" },
+    401: { height: 2160, fps: 60, ext: "mp4", isCombined: false, isAudio: false, label: "2160p · AV1 MP4 (Video Only)" },
+    242: { height: 240, fps: 30, ext: "webm", isCombined: false, isAudio: false, label: "240p · WEBM (Video Only)" },
+    243: { height: 360, fps: 30, ext: "webm", isCombined: false, isAudio: false, label: "360p · WEBM (Video Only)" },
+    244: { height: 480, fps: 30, ext: "webm", isCombined: false, isAudio: false, label: "480p · WEBM (Video Only)" },
+    247: { height: 720, fps: 30, ext: "webm", isCombined: false, isAudio: false, label: "720p · WEBM (Video Only)" },
+    248: { height: 1080, fps: 30, ext: "webm", isCombined: false, isAudio: false, label: "1080p · WEBM (Video Only)" },
+    271: { height: 1440, fps: 30, ext: "webm", isCombined: false, isAudio: false, label: "1440p · WEBM (Video Only)" },
+    313: { height: 2160, fps: 30, ext: "webm", isCombined: false, isAudio: false, label: "2160p · WEBM (Video Only)" },
+    302: { height: 720, fps: 60, ext: "webm", isCombined: false, isAudio: false, label: "720p60 · WEBM (Video Only)" },
+    303: { height: 1080, fps: 60, ext: "webm", isCombined: false, isAudio: false, label: "1080p60 · WEBM (Video Only)" },
+    308: { height: 1440, fps: 60, ext: "webm", isCombined: false, isAudio: false, label: "1440p60 · WEBM (Video Only)" },
+    315: { height: 2160, fps: 60, ext: "webm", isCombined: false, isAudio: false, label: "2160p60 · WEBM (Video Only)" },
+    139: { height: 0, fps: 0, ext: "m4a", isCombined: false, isAudio: true, label: "Audio · M4A (48kbps)" },
+    140: { height: 0, fps: 0, ext: "m4a", isCombined: false, isAudio: true, label: "Audio · M4A (128kbps)" },
+    141: { height: 0, fps: 0, ext: "m4a", isCombined: false, isAudio: true, label: "Audio · M4A (256kbps)" },
+    249: { height: 0, fps: 0, ext: "webm", isCombined: false, isAudio: true, label: "Audio · WEBM (50kbps)" },
+    250: { height: 0, fps: 0, ext: "webm", isCombined: false, isAudio: true, label: "Audio · WEBM (70kbps)" },
+    251: { height: 0, fps: 0, ext: "webm", isCombined: false, isAudio: true, label: "Audio · WEBM (160kbps)" }
+  };
+  function cleanVideoPlaybackUrl(rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      if (!/\.googlevideo\.com$/i.test(u.hostname) || !u.pathname.includes("/videoplayback")) return null;
+      const itag = Number(u.searchParams.get("itag") || 0);
+      if (!itag) return null;
+      const clen = Number(u.searchParams.get("clen") || 0);
+      const mime = u.searchParams.get("mime") || "";
+      const ei = u.searchParams.get("ei") || "";
+      for (const param of ["range", "rn", "rbuf", "ump", "srfvp", "rq"]) {
+        u.searchParams.delete(param);
+      }
+      return { itag, url: u.toString(), clen, mime, ei, ts: Date.now() };
+    } catch {
+      return null;
+    }
+  }
+  function extractJsonObjectAfterMarker(text, marker) {
+    const idx = text.indexOf(marker);
+    if (idx === -1) return null;
+    let i = idx + marker.length;
+    while (i < text.length && text[i] !== "{") i++;
+    if (i >= text.length) return null;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let j = i; j < text.length; j++) {
+      const ch = text[j];
+      if (inStr) {
+        if (esc) {
+          esc = false;
+        } else if (ch === "\\") {
+          esc = true;
+        } else if (ch === '"') {
+          inStr = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inStr = true;
+        continue;
+      }
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          try {
+            return JSON.parse(text.slice(i, j + 1));
+          } catch {
+            return null;
+          }
+        }
+      }
+    }
+    return null;
+  }
   function upgradeGoogleImageUrl(url) {
     const s = String(url || "").trim();
     if (!s) return "";
@@ -2496,26 +2591,42 @@
       const seenUrls = /* @__PURE__ */ new Set();
       const formats = Array.isArray(obj.streamingData?.formats) ? obj.streamingData.formats : [];
       const adaptive = Array.isArray(obj.streamingData?.adaptiveFormats) ? obj.streamingData.adaptiveFormats : [];
+      const formatShortSize = (bytes) => {
+        const n = Number(bytes);
+        if (!Number.isFinite(n) || n <= 0) return "";
+        if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+        if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+        if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+        return `${n} B`;
+      };
       const parseFmtMeta = (f, isCombined) => {
         const mime = String(f?.mimeType || "").toLowerCase();
         const isAudio = mime.startsWith("audio/");
         const ext = mime.includes("webm") ? "webm" : isAudio ? "m4a" : "mp4";
-        const qLabel = f.qualityLabel || (f.height ? `${f.height}p` : "");
+        const height = Number(f.height) || 0;
+        const fps = Number(f.fps) || 0;
+        const qLabel = f.qualityLabel || (height ? `${height}p${fps >= 50 ? fps : ""}` : "");
         const kbps = f.bitrate ? `${Math.round(Number(f.bitrate) / 1e3)}kbps` : "";
-        const label = isAudio ? `Audio · ${ext.toUpperCase()}${kbps ? ` (${kbps})` : ""}` : `${qLabel || "Video"} · ${ext.toUpperCase()}${isCombined ? " (Video+Audio)" : " (Video Only)"}`;
-        return { isAudio, ext, label };
+        const sizeText = formatShortSize(f.contentLength);
+        const label = isAudio ? `Audio · ${ext.toUpperCase()}${kbps ? ` (${kbps})` : ""}${sizeText ? ` · ${sizeText}` : ""}` : `${qLabel || "Video"} · ${ext.toUpperCase()}${isCombined ? " (Video+Audio)" : " (Video Only)"}${sizeText ? ` · ${sizeText}` : ""}`;
+        return { isAudio, ext, label, height, fps, bitrate: Number(f.bitrate) || 0 };
       };
       const directCombined = formats.filter((f) => typeof f?.url === "string" && f.url.startsWith("https://")).sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0) || (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
       for (const f of directCombined) {
         if (seenUrls.has(f.url)) continue;
         seenUrls.add(f.url);
-        const { ext, label } = parseFmtMeta(f, true);
+        const { ext, label, height, fps, bitrate } = parseFmtMeta(f, true);
         items.push({
           index: items.length,
           pk: `${vid}_f${f.itag || items.length}`,
           kind: "video",
           ext,
           label,
+          itag: f.itag || 0,
+          height,
+          fps,
+          bitrate,
+          isCombined: true,
           url: f.url,
           thumb: bestThumb,
           takenAt: 0
@@ -2525,29 +2636,39 @@
       for (const f of directAdaptiveVideo) {
         if (seenUrls.has(f.url)) continue;
         seenUrls.add(f.url);
-        const { ext, label } = parseFmtMeta(f, false);
+        const { ext, label, height, fps, bitrate } = parseFmtMeta(f, false);
         items.push({
           index: items.length,
           pk: `${vid}_v${f.itag || items.length}`,
           kind: "video",
           ext,
           label,
+          itag: f.itag || 0,
+          height,
+          fps,
+          bitrate,
+          isCombined: false,
           url: f.url,
           thumb: bestThumb,
           takenAt: 0
         });
       }
       const directAdaptiveAudio = adaptive.filter((f) => typeof f?.url === "string" && f.url.startsWith("https://") && /^audio\//i.test(String(f.mimeType || ""))).sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
-      for (const f of directAdaptiveAudio.slice(0, 2)) {
+      for (const f of directAdaptiveAudio.slice(0, 3)) {
         if (seenUrls.has(f.url)) continue;
         seenUrls.add(f.url);
-        const { ext, label } = parseFmtMeta(f, false);
+        const { ext, label, bitrate } = parseFmtMeta(f, false);
         items.push({
           index: items.length,
           pk: `${vid}_a${f.itag || items.length}`,
           kind: "video",
           ext,
           label,
+          itag: f.itag || 0,
+          height: 0,
+          fps: 0,
+          bitrate,
+          isAudio: true,
           url: f.url,
           thumb: bestThumb,
           takenAt: 0
@@ -2581,16 +2702,82 @@
     }
     return out;
   }
+  function mergeYouTubeRecords(records, vid) {
+    const valid = (Array.isArray(records) ? records : []).filter((r) => r && Array.isArray(r.items) && r.items.length > 0);
+    if (valid.length === 0) return null;
+    const base = valid.find((r) => r.id === vid) || valid[0];
+    const byKey = /* @__PURE__ */ new Map();
+    let coverItem = null;
+    for (const rec of valid) {
+      for (const item of rec.items) {
+        if (!item?.url) continue;
+        if (item.kind === "image") {
+          if (!coverItem) coverItem = { ...item };
+          continue;
+        }
+        const key = item.isAudio ? `audio:${item.ext}:${item.itag || item.bitrate || item.url}` : `video:${item.height || 0}:${item.fps || 0}:${item.ext}:${item.isCombined ? "c" : "a"}`;
+        const prev = byKey.get(key);
+        if (!prev || (Number(item.bitrate) || 0) > (Number(prev.bitrate) || 0)) {
+          byKey.set(key, { ...item });
+        }
+      }
+    }
+    const videos = [];
+    const audios = [];
+    for (const item of byKey.values()) {
+      if (item.isAudio || item.ext === "m4a") audios.push(item);
+      else videos.push(item);
+    }
+    videos.sort((a, b) => {
+      const hd = (Number(b.height) || 0) - (Number(a.height) || 0);
+      if (hd !== 0) return hd;
+      if (Boolean(b.isCombined) !== Boolean(a.isCombined)) return b.isCombined ? 1 : -1;
+      if (b.ext === "mp4" !== (a.ext === "mp4")) return b.ext === "mp4" ? 1 : -1;
+      const fd = (Number(b.fps) || 0) - (Number(a.fps) || 0);
+      if (fd !== 0) return fd;
+      return (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0);
+    });
+    audios.sort((a, b) => {
+      if (b.ext === "m4a" !== (a.ext === "m4a")) return b.ext === "m4a" ? 1 : -1;
+      return (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0);
+    });
+    if (videos.length > 0) {
+      const bestVid = videos.find((v) => v.ext === "mp4") || videos[0];
+      bestVid.recommended = true;
+    }
+    const merged = [...videos, ...audios.slice(0, 3)];
+    if (coverItem) merged.push(coverItem);
+    const items = merged.map((it, idx) => ({ ...it, index: idx }));
+    return {
+      id: vid || base.id,
+      username: base.username || "youtube_channel",
+      postType: base.postType || "video",
+      takenAt: base.takenAt || 0,
+      items
+    };
+  }
   var youtubeAdapter = {
     id: "youtube",
     code: "YT",
     name: "YouTube",
     folderName: "YouTube",
+    alwaysResolveMulti: true,
+    preferInPageBlobFetch: true,
     hosts: ["youtube.com", "youtu.be"],
     apiPatterns: ["/youtubei/v1/player", "/youtubei/v1/browse", "/youtubei/v1/next"],
     keywords: ["streamingData", "backstagePostRenderer", "videoDetails", "postMultiImageRenderer"],
     cardSelector: "ytd-backstage-post-thread-renderer, ytd-reel-video-renderer, ytd-rich-item-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, #movie_player",
     extractRecordsFromJson: extractYouTubeRecordsFromJson,
+    onNetworkUrl(rawUrl) {
+      if (!rawUrl || !rawUrl.includes("googlevideo.com/videoplayback")) return;
+      const parsed = cleanVideoPlaybackUrl(rawUrl);
+      if (!parsed) return;
+      capturedStreamsByItag.set(parsed.itag, parsed);
+      if (capturedStreamsByItag.size > 40) {
+        const oldest = capturedStreamsByItag.keys().next().value;
+        if (oldest !== void 0) capturedStreamsByItag.delete(oldest);
+      }
+    },
     scanPageGlobals(ingestJson) {
       if (typeof window === "undefined" || typeof ingestJson !== "function") return;
       if (window.ytInitialPlayerResponse && typeof window.ytInitialPlayerResponse === "object" && !scannedGlobals.has(window.ytInitialPlayerResponse)) {
@@ -2632,21 +2819,33 @@
     },
     extractIdFromCard(card) {
       if (!card) return "";
-      const postLink = card.querySelector('a[href*="/post/"]');
+      const postLink = card.querySelector?.('a[href*="/post/"]');
       if (postLink) {
         const m = (postLink.getAttribute("href") || "").match(/\/post\/([A-Za-z0-9_-]+)/);
         if (m?.[1]) return m[1];
       }
-      const shortLink = card.querySelector('a[href*="/shorts/"], a[href*="watch?v="]');
+      const shortLink = card.querySelector?.('a[href*="/shorts/"], a[href*="watch?v="]');
       if (shortLink) {
         const href = shortLink.getAttribute("href") || "";
         const sm = href.match(/\/shorts\/([A-Za-z0-9_-]{6,})/) || href.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
         if (sm?.[1]) return sm[1];
       }
-      if (typeof window !== "undefined" && card.id === "movie_player") {
+      const attrId = card.getAttribute?.("data-video-id") || card.getAttribute?.("video-id") || card.querySelector?.("[data-video-id]")?.getAttribute("data-video-id");
+      if (attrId && /^[A-Za-z0-9_-]{11}$/.test(attrId)) return attrId;
+      const playerEl = card.id === "movie_player" ? card : card.querySelector?.("#movie_player");
+      if (playerEl && typeof playerEl.getVideoData === "function") {
+        const pid = playerEl.getVideoData()?.video_id;
+        if (pid && /^[A-Za-z0-9_-]{11}$/.test(pid)) return pid;
+      }
+      if (typeof window !== "undefined" && (card.id === "movie_player" || card.matches?.("ytd-reel-video-renderer"))) {
         const p = window.location.pathname;
         const sm = p.match(/\/shorts\/([A-Za-z0-9_-]{6,})/) || window.location.search.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
         if (sm?.[1]) return sm[1];
+      }
+      const thumbImg = card.querySelector?.('img[src*="i.ytimg.com/vi/"]');
+      if (thumbImg) {
+        const tm = (thumbImg.getAttribute("src") || "").match(/\/vi\/([A-Za-z0-9_-]{11})\//);
+        if (tm?.[1]) return tm[1];
       }
       return "";
     },
@@ -2699,25 +2898,398 @@
     async resolveOnDemand(itemId) {
       const vid = String(itemId || "").trim();
       if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) return null;
-      try {
-        const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(vid)}`, { credentials: "include" });
-        if (!res.ok) return null;
-        const html = await res.text();
-        const marker = "ytInitialPlayerResponse = ";
-        const idx = html.indexOf(marker);
-        if (idx !== -1) {
-          const start = idx + marker.length;
-          const end = html.indexOf(";<\/script>", start);
-          if (end > start) {
-            const parsed = JSON.parse(html.slice(start, end));
-            const recs = extractYouTubeRecordsFromJson(parsed);
-            const match = recs.find((r) => r.id === vid) || recs[0];
-            if (match?.items?.length) return match;
-          }
+      const collected = [];
+      const formatMetaByItag = /* @__PURE__ */ new Map();
+      const recordFormatMeta = (resp) => {
+        const allFmts = [
+          ...Array.isArray(resp?.streamingData?.formats) ? resp.streamingData.formats : [],
+          ...Array.isArray(resp?.streamingData?.adaptiveFormats) ? resp.streamingData.adaptiveFormats : []
+        ];
+        for (const f of allFmts) {
+          if (f?.itag) formatMetaByItag.set(Number(f.itag), f);
         }
-      } catch (err) {
-        log3.debug("YouTube on-demand resolve skipped", err);
-        return null;
+      };
+      const apiKey = typeof window !== "undefined" && window.ytcfg?.get?.("INNERTUBE_API_KEY") || "";
+      const endpointWithKey = apiKey ? `https://www.youtube.com/youtubei/v1/player?key=${encodeURIComponent(apiKey)}&prettyPrint=false` : "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+      const endpointPlain = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+      if (typeof document !== "undefined") {
+        const player = document.getElementById("movie_player");
+        const liveResp = typeof player?.getPlayerResponse === "function" ? player.getPlayerResponse() : null;
+        if (liveResp?.videoDetails?.videoId === vid) {
+          recordFormatMeta(liveResp);
+          collected.push(...extractYouTubeRecordsFromJson(liveResp));
+        }
+        if (typeof window !== "undefined" && window.ytInitialPlayerResponse?.videoDetails?.videoId === vid) {
+          recordFormatMeta(window.ytInitialPlayerResponse);
+          collected.push(...extractYouTubeRecordsFromJson(window.ytInitialPlayerResponse));
+        }
+      }
+      const fetchInnerTubeClient = async (clientContext, { useKey = false, credentials = "omit" } = {}) => {
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 5e3) : null;
+        try {
+          const res = await fetch(useKey ? endpointWithKey : endpointPlain, {
+            method: "POST",
+            credentials,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              videoId: vid,
+              contentCheckOk: true,
+              racyCheckOk: true,
+              context: { client: clientContext }
+            }),
+            ...ctrl ? { signal: ctrl.signal } : {}
+          });
+          if (!res.ok) return [];
+          const json = await res.json();
+          recordFormatMeta(json);
+          return extractYouTubeRecordsFromJson(json);
+        } catch (err) {
+          log3.debug(`YouTube InnerTube ${clientContext.clientName} skipped`, err);
+          return [];
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      };
+      const fetchWatchHtml = async () => {
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 5e3) : null;
+        try {
+          const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(vid)}`, {
+            credentials: "include",
+            ...ctrl ? { signal: ctrl.signal } : {}
+          });
+          if (!res.ok) return [];
+          const html = await res.text();
+          const parsed = extractJsonObjectAfterMarker(html, "ytInitialPlayerResponse = ");
+          if (parsed) {
+            recordFormatMeta(parsed);
+            return extractYouTubeRecordsFromJson(parsed);
+          }
+        } catch (err) {
+          log3.debug("YouTube watch HTML resolve skipped", err);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        return [];
+      };
+      const vrClient = {
+        clientName: "ANDROID_VR",
+        clientVersion: "1.60.19",
+        deviceMake: "Oculus",
+        deviceModel: "Quest 3",
+        androidSdkVersion: 32,
+        osName: "Android",
+        osVersion: "12L",
+        hl: "en",
+        gl: "US"
+      };
+      const mwebClient = {
+        clientName: "MWEB",
+        clientVersion: "2.20250101.00.00",
+        hl: "en",
+        gl: "US"
+      };
+      const settled = await Promise.allSettled([
+        fetchInnerTubeClient(vrClient, { useKey: false, credentials: "omit" }),
+        fetchInnerTubeClient(vrClient, { useKey: false, credentials: "include" }),
+        fetchInnerTubeClient(mwebClient, { useKey: true, credentials: "omit" }),
+        fetchWatchHtml()
+      ]);
+      for (const s of settled) {
+        if (s.status === "fulfilled" && Array.isArray(s.value)) {
+          collected.push(...s.value);
+        }
+      }
+      if (capturedStreamsByItag.size > 0) {
+        const liveItems = [];
+        const bestThumb = `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+        for (const [itag, cap] of capturedStreamsByItag.entries()) {
+          if (Date.now() - cap.ts > 6e5) continue;
+          const fmt = formatMetaByItag.get(itag);
+          const meta = ITAG_META[itag];
+          if (!fmt && Date.now() - cap.ts > 9e4) continue;
+          const mime = String(fmt?.mimeType || cap.mime || "").toLowerCase();
+          const isAudio = meta?.isAudio ?? mime.startsWith("audio/");
+          const ext = meta?.ext || (mime.includes("webm") ? "webm" : isAudio ? "m4a" : "mp4");
+          const height = Number(fmt?.height || meta?.height || 0);
+          const fps = Number(fmt?.fps || meta?.fps || 0);
+          const bitrate = Number(fmt?.bitrate || 0);
+          const isCombined = Boolean(meta?.isCombined);
+          const qLabel = fmt?.qualityLabel || (height ? `${height}p${fps >= 50 ? fps : ""}` : "");
+          const clen = Number(fmt?.contentLength || cap.clen || 0);
+          const sizeStr = clen >= 1048576 ? ` · ${(clen / 1048576).toFixed(1)} MB` : "";
+          const label = meta?.label ? `${meta.label}${sizeStr}` : isAudio ? `Audio · ${ext.toUpperCase()}${sizeStr}` : `${qLabel || "Video"} · ${ext.toUpperCase()}${isCombined ? " (Video+Audio)" : " (Video Only)"}${sizeStr}`;
+          liveItems.push({
+            index: liveItems.length,
+            pk: `${vid}_live_${itag}`,
+            kind: "video",
+            ext,
+            label,
+            itag,
+            height,
+            fps,
+            bitrate,
+            isCombined,
+            isAudio,
+            url: cap.url,
+            thumb: bestThumb,
+            takenAt: 0
+          });
+        }
+        if (liveItems.length > 0) {
+          collected.push({
+            id: vid,
+            username: detectYouTubeChannelName(),
+            postType: "video",
+            takenAt: 0,
+            items: liveItems
+          });
+        }
+      }
+      return mergeYouTubeRecords(collected, vid);
+    }
+  };
+
+  // src/platforms/adapters/suno.js
+  var SUNO_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+  function inferSunoAudioExt(url) {
+    const m = String(url || "").match(/\.(mp3|wav|m4a|ogg|aac|flac|opus)(?:[?#]|$)/i);
+    return m ? m[1].toLowerCase() : "mp3";
+  }
+  function extractSunoUuid(input) {
+    const m = String(input || "").match(SUNO_UUID_RE);
+    return m ? m[0].toLowerCase() : "";
+  }
+  function parseIsoSeconds(val) {
+    if (!val) return 0;
+    if (typeof val === "number" && Number.isFinite(val)) {
+      return val > 1e12 ? Math.floor(val / 1e3) : Math.floor(val);
+    }
+    const ms = Date.parse(String(val));
+    return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1e3) : 0;
+  }
+  function pickAudioUrlFromClip(obj) {
+    if (!obj || typeof obj !== "object") return "";
+    if (typeof obj.audio_url === "string" && obj.audio_url.startsWith("http")) return obj.audio_url;
+    if (typeof obj.mp3_url === "string" && obj.mp3_url.startsWith("http")) return obj.mp3_url;
+    if (typeof obj.stream_url === "string" && obj.stream_url.startsWith("http")) return obj.stream_url;
+    if (obj.media_urls && typeof obj.media_urls === "object") {
+      for (const k of ["mp3", "m4a", "wav", "opus", "aac", "audio"]) {
+        const candidate = obj.media_urls[k];
+        if (typeof candidate === "string" && candidate.startsWith("http")) return candidate;
+        if (candidate?.url && typeof candidate.url === "string") return candidate.url;
+      }
+    }
+    return "";
+  }
+  function extractSunoRecordsFromJson(obj, out = [], depth = 0, seen = /* @__PURE__ */ new WeakSet(), seenIds = /* @__PURE__ */ new Set()) {
+    if (!obj || typeof obj !== "object" || depth > 14 || seen.has(obj)) return out;
+    seen.add(obj);
+    if (Array.isArray(obj)) {
+      for (let i = 0; i < obj.length; i++) {
+        extractSunoRecordsFromJson(obj[i], out, depth + 1, seen, seenIds);
+      }
+      return out;
+    }
+    const clipObj = obj.clip && typeof obj.clip === "object" ? obj.clip : obj;
+    const rawId = clipObj.id || clipObj.clip_id || obj.clip_id || "";
+    const uuid = extractSunoUuid(rawId);
+    const audioUrl = pickAudioUrlFromClip(clipObj) || (uuid && clipObj.status === "complete" ? `https://cdn1.suno.ai/${uuid}.mp3` : "");
+    const videoUrl = typeof clipObj.video_url === "string" && clipObj.video_url.startsWith("http") ? clipObj.video_url : "";
+    const thumbUrl = clipObj.image_large_url || clipObj.image_url || clipObj.avatar_image_url || "";
+    if (uuid && (audioUrl || videoUrl) && !seenIds.has(uuid)) {
+      seenIds.add(uuid);
+      const title = String(clipObj.title || clipObj.metadata?.title || "").trim();
+      const username = String(clipObj.handle || clipObj.display_name || clipObj.user?.handle || "suno_creator").trim();
+      const takenAt = parseIsoSeconds(clipObj.created_at);
+      const items = [];
+      if (audioUrl) {
+        const ext = inferSunoAudioExt(audioUrl);
+        items.push({
+          index: 0,
+          pk: uuid,
+          kind: "audio",
+          ext,
+          url: audioUrl,
+          thumb: thumbUrl,
+          label: title ? `${title} (${ext.toUpperCase()})` : `Audio (${ext.toUpperCase()})`,
+          recommended: true,
+          takenAt
+        });
+      }
+      if (videoUrl) {
+        items.push({
+          index: items.length,
+          pk: `${uuid}_vid`,
+          kind: "video",
+          ext: "mp4",
+          url: videoUrl,
+          thumb: thumbUrl,
+          label: title ? `${title} (Video MP4)` : "Video + Cover (MP4)",
+          takenAt
+        });
+      }
+      if (thumbUrl && typeof thumbUrl === "string" && thumbUrl.startsWith("http")) {
+        items.push({
+          index: items.length,
+          pk: `${uuid}_art`,
+          kind: "image",
+          ext: "jpg",
+          url: thumbUrl,
+          thumb: thumbUrl,
+          label: title ? `${title} (Cover Art)` : "Cover Art",
+          takenAt
+        });
+      }
+      if (items.length > 0) {
+        out.push({
+          id: uuid,
+          username,
+          title,
+          postType: "audio",
+          takenAt,
+          items
+        });
+      }
+    }
+    for (const k of Object.keys(obj)) {
+      const val = obj[k];
+      if (val && typeof val === "object") {
+        extractSunoRecordsFromJson(val, out, depth + 1, seen, seenIds);
+      }
+    }
+    return out;
+  }
+  var sunoAdapter = {
+    id: "suno",
+    code: "SN",
+    name: "Suno",
+    folderName: "Suno",
+    hosts: ["suno.com", "suno.ai", "app.suno.ai"],
+    apiPatterns: [
+      "/api/feed",
+      "/api/clip",
+      "/api/playlist",
+      "/api/gen",
+      "/api/project",
+      "/api/search",
+      "/api/discover",
+      "studio-api",
+      "cdn1.suno.ai",
+      "cdn2.suno.ai",
+      "audiopipe.suno.ai"
+    ],
+    keywords: ["audio_url", "suno.ai", "suno.com", "clip_id", "major_model_version", "display_name"],
+    cardSelector: '[data-clip-id], [data-testid*="clip" i], [data-testid*="song" i], div[role="row"]',
+    preferInPageBlobFetch: false,
+    extractRecordsFromJson: extractSunoRecordsFromJson,
+    parseRoute(pathname) {
+      const song = String(pathname || "").match(/^\/song\/([0-9a-f-]{36})/i);
+      if (song) return { kind: "post", username: "suno", itemId: song[1].toLowerCase() };
+      const profile = String(pathname || "").match(/^\/@([A-Za-z0-9._-]+)/);
+      if (profile) return { kind: "profile", username: profile[1], itemId: "" };
+      const playlist = String(pathname || "").match(/^\/playlist\/([0-9a-f-]{36})/i);
+      if (playlist) return { kind: "feed", username: "playlist", itemId: "" };
+      return { kind: "feed", username: "suno", itemId: "" };
+    },
+    async resolveOnDemand(itemId) {
+      const uuid = extractSunoUuid(itemId);
+      if (!uuid) return null;
+      const endpoints = [
+        `https://studio-api.prod.suno.com/api/clip/${uuid}`,
+        `https://studio-api.suno.ai/api/clip/${uuid}`
+      ];
+      for (const ep of endpoints) {
+        try {
+          const resp = await fetch(ep, { credentials: "include" });
+          if (resp.ok) {
+            const json = await resp.json();
+            const recs = extractSunoRecordsFromJson(json);
+            if (recs[0]) return recs[0];
+          }
+        } catch (_) {
+        }
+      }
+      return {
+        id: uuid,
+        username: "suno_creator",
+        postType: "audio",
+        takenAt: 0,
+        items: [{
+          index: 0,
+          pk: uuid,
+          kind: "audio",
+          ext: "mp3",
+          url: `https://cdn1.suno.ai/${uuid}.mp3`,
+          thumb: `https://cdn1.suno.ai/image_${uuid}.jpeg`,
+          label: "Audio (MP3)",
+          recommended: true,
+          takenAt: 0
+        }]
+      };
+    },
+    extractIdFromCard(card) {
+      if (!card) return "";
+      const direct = card.getAttribute?.("data-clip-id");
+      if (direct) return extractSunoUuid(direct);
+      const link = card.querySelector?.('a[href*="/song/"]');
+      if (link) return extractSunoUuid(link.getAttribute("href") || link.href);
+      const audio = card.querySelector?.("audio[src]");
+      if (audio) return extractSunoUuid(audio.currentSrc || audio.src);
+      return "";
+    },
+    extractUserFromCard(card) {
+      const el = card?.querySelector?.('a[href^="/@"]');
+      return (el?.textContent || "").trim().replace(/^@+/, "") || "suno_creator";
+    },
+    extractDomFallback(scope, itemId = "", fallbackUser = "suno_creator") {
+      const audios = Array.from((scope && scope !== document ? scope : document).querySelectorAll("audio"));
+      const allAudios = audios.length ? audios : Array.from(document.querySelectorAll("audio"));
+      allAudios.sort((a, b) => (a.paused ? 1 : 0) - (b.paused ? 1 : 0));
+      for (const audio of allAudios) {
+        const src = audio.currentSrc || audio.src || audio.querySelector("source")?.src || "";
+        if (src && src.startsWith("http")) {
+          const uuid2 = extractSunoUuid(src) || extractSunoUuid(itemId) || `suno_${Date.now()}`;
+          const ext = inferSunoAudioExt(src);
+          return {
+            id: uuid2,
+            username: fallbackUser || "suno_creator",
+            postType: "audio",
+            takenAt: Math.floor(Date.now() / 1e3),
+            items: [{
+              index: 0,
+              pk: uuid2,
+              kind: "audio",
+              ext,
+              url: src,
+              thumb: extractSunoUuid(src) ? `https://cdn1.suno.ai/image_${extractSunoUuid(src)}.jpeg` : "",
+              label: `Audio (${ext.toUpperCase()})`,
+              recommended: true,
+              takenAt: Math.floor(Date.now() / 1e3)
+            }]
+          };
+        }
+      }
+      const uuid = extractSunoUuid(itemId);
+      if (uuid) {
+        return {
+          id: uuid,
+          username: fallbackUser || "suno_creator",
+          postType: "audio",
+          takenAt: 0,
+          items: [{
+            index: 0,
+            pk: uuid,
+            kind: "audio",
+            ext: "mp3",
+            url: `https://cdn1.suno.ai/${uuid}.mp3`,
+            thumb: `https://cdn1.suno.ai/image_${uuid}.jpeg`,
+            label: "Audio (MP3)",
+            recommended: true,
+            takenAt: 0
+          }]
+        };
       }
       return null;
     }
@@ -2745,7 +3317,8 @@
     chzzkAdapter,
     discordAdapter,
     steamAdapter,
-    youtubeAdapter
+    youtubeAdapter,
+    sunoAdapter
   ];
   function resolveAdapterForHost(hostname) {
     const host = String(hostname || "").toLowerCase().replace(/^www\./, "");

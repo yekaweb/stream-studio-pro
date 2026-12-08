@@ -1964,9 +1964,36 @@ ${author}: ${text}`);
   var DOWNLOAD_SVG = '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>';
   var CLOSE_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
   var CHECK_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
-  function openPickerModal({ title, subtitle, username, typeTag, code, postedAt = 0, items, folderPreview, onDownloadItem, onToast, onShowFile }) {
+  function openPickerModal({
+    title,
+    subtitle,
+    username,
+    typeTag,
+    code,
+    postedAt = 0,
+    items: initialItems = [],
+    folderPreview,
+    onDownloadItem,
+    onToast,
+    onShowFile,
+    isLoading: initialLoading = false,
+    loadingText: initialLoadingText = "Searching all available qualities...",
+    defaultSelectRecommended = false
+  }) {
     document.getElementById("desivdoIgPickerBackdrop")?.remove();
-    const selectedSet = new Set(items.map((_, i) => i));
+    let items = Array.isArray(initialItems) ? initialItems.slice() : [];
+    let isLoading = Boolean(initialLoading);
+    let loadingText = initialLoadingText;
+    let emptyText = 'No downloadable qualities found for this video. Try "Record Stream" to capture it cleanly.';
+    const computeInitialSelection = () => {
+      if (!items.length) return /* @__PURE__ */ new Set();
+      if (defaultSelectRecommended) {
+        const recIdx = items.findIndex((it) => it?.recommended);
+        return /* @__PURE__ */ new Set([recIdx >= 0 ? recIdx : 0]);
+      }
+      return new Set(items.map((_, i) => i));
+    };
+    let selectedSet = computeInitialSelection();
     const backdrop = document.createElement("div");
     backdrop.id = "desivdoIgPickerBackdrop";
     backdrop.innerHTML = `
@@ -1976,7 +2003,7 @@ ${author}: ${text}`);
           <div class="dig-float-brand">${DOWNLOAD_SVG}</div>
           <div>
             <h3 class="dig-modal-title">${escapeHtml(title)}</h3>
-            <div class="dig-modal-sub">${escapeHtml(subtitle)}</div>
+            <div class="dig-modal-sub" id="digModalSub">${escapeHtml(subtitle)}</div>
           </div>
         </div>
         <button type="button" class="dig-modal-close" id="digPickerCloseBtn" title="Close">${CLOSE_SVG}</button>
@@ -2002,12 +2029,13 @@ ${author}: ${text}`);
   `;
     document.body.appendChild(backdrop);
     const grid = backdrop.querySelector("#digPickerGrid");
+    const subEl = backdrop.querySelector("#digModalSub");
     const statusEl = backdrop.querySelector("#digFooterStatus");
     const batchBtn = backdrop.querySelector("#digBatchDlBtn");
     const zipBtn = backdrop.querySelector("#digBatchZipBtn");
     function updateFooter() {
       const c = selectedSet.size;
-      if (statusEl) statusEl.innerText = `${c} of ${items.length} selected`;
+      if (statusEl) statusEl.innerText = isLoading && items.length === 0 ? "Scanning qualities..." : `${c} of ${items.length} selected`;
       if (batchBtn) {
         batchBtn.disabled = c === 0;
         batchBtn.innerText = `Save Selected (${c})`;
@@ -2019,6 +2047,20 @@ ${author}: ${text}`);
     }
     function renderGrid() {
       grid.innerHTML = "";
+      if (isLoading) {
+        const loader = document.createElement("div");
+        loader.className = "dig-modal-loading";
+        loader.innerHTML = `<span class="dig-spinner" aria-hidden="true"></span><span>${escapeHtml(loadingText)}</span>`;
+        grid.appendChild(loader);
+      }
+      if (!isLoading && items.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "dig-modal-empty";
+        empty.innerText = emptyText;
+        grid.appendChild(empty);
+        updateFooter();
+        return;
+      }
       items.forEach((item, idx) => {
         const isSel = selectedSet.has(idx);
         const card = document.createElement("div");
@@ -2027,7 +2069,10 @@ ${author}: ${text}`);
         <img class="dig-slide-thumb" src="${escapeHtml(item.thumb || item.url)}" alt="Slide ${idx + 1}" loading="lazy" />
         <div class="dig-slide-top">
           <span class="dig-slide-check">${isSel ? CHECK_SVG : ""}</span>
-          <span class="dig-slide-type ${item.kind}">${item.ext === "m4a" ? "AUDIO" : item.kind === "video" ? "VIDEO" : "PHOTO"}</span>
+          <div class="dig-slide-badges">
+            ${item.recommended ? '<span class="dig-slide-rec">Best</span>' : ""}
+            <span class="dig-slide-type ${escapeHtml(item.kind)}">${item.kind === "audio" || item.ext === "m4a" || item.ext === "mp3" || item.ext === "wav" ? "AUDIO" : item.kind === "video" ? "VIDEO" : "PHOTO"}</span>
+          </div>
         </div>
         <div class="dig-slide-bottom">
           <span class="dig-slide-num">${item.label ? escapeHtml(item.label) : `Slide #${idx + 1}`}</span>
@@ -2176,6 +2221,30 @@ ${author}: ${text}`);
       backdrop.remove();
       onToast(`Packed ${entries.length} files into ${zipName}`, "success", "Show Folder", () => onShowFile(zipName));
     });
+    return {
+      updateItems(nextItems, opts = {}) {
+        if (!document.contains(backdrop)) return;
+        items = Array.isArray(nextItems) ? nextItems.slice() : [];
+        if (typeof opts.isLoading === "boolean") isLoading = opts.isLoading;
+        if (typeof opts.loadingText === "string") loadingText = opts.loadingText;
+        if (typeof opts.emptyText === "string") emptyText = opts.emptyText;
+        if (opts.subtitle && subEl) subEl.innerText = opts.subtitle;
+        if (opts.username) username = opts.username;
+        if (opts.code) code = opts.code;
+        if (opts.typeTag) typeTag = opts.typeTag;
+        selectedSet = computeInitialSelection();
+        renderGrid();
+      },
+      setLoading(loading, text) {
+        if (!document.contains(backdrop)) return;
+        isLoading = Boolean(loading);
+        if (typeof text === "string") loadingText = text;
+        renderGrid();
+      },
+      close() {
+        backdrop.remove();
+      }
+    };
   }
 
   // src/universal/ui_entry.js

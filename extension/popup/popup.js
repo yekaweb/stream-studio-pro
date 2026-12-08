@@ -3095,7 +3095,7 @@
     const clipObj = obj.clip && typeof obj.clip === "object" ? obj.clip : obj;
     const rawId = clipObj.id || clipObj.clip_id || obj.clip_id || "";
     const uuid = extractSunoUuid(rawId);
-    const audioUrl = pickAudioUrlFromClip(clipObj) || (uuid && clipObj.status === "complete" ? `https://cdn1.suno.ai/${uuid}.mp3` : "");
+    const audioUrl = pickAudioUrlFromClip(clipObj) || (uuid ? `https://audiopipe.suno.ai/?item_id=${uuid}` : "");
     const videoUrl = typeof clipObj.video_url === "string" && clipObj.video_url.startsWith("http") ? clipObj.video_url : "";
     const thumbUrl = clipObj.image_large_url || clipObj.image_url || clipObj.avatar_image_url || "";
     if (uuid && (audioUrl || videoUrl) && !seenIds.has(uuid)) {
@@ -3182,7 +3182,7 @@
     ],
     keywords: ["audio_url", "suno.ai", "suno.com", "clip_id", "major_model_version", "display_name"],
     cardSelector: '[data-clip-id], [data-testid*="clip" i], [data-testid*="song" i], div[role="row"]',
-    preferInPageBlobFetch: false,
+    preferInPageBlobFetch: true,
     extractRecordsFromJson: extractSunoRecordsFromJson,
     parseRoute(pathname) {
       const song = String(pathname || "").match(/^\/song\/([0-9a-f-]{36})/i);
@@ -3221,7 +3221,7 @@
           pk: uuid,
           kind: "audio",
           ext: "mp3",
-          url: `https://cdn1.suno.ai/${uuid}.mp3`,
+          url: `https://audiopipe.suno.ai/?item_id=${uuid}`,
           thumb: `https://cdn1.suno.ai/image_${uuid}.jpeg`,
           label: "Audio (MP3)",
           recommended: true,

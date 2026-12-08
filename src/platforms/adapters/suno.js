@@ -48,7 +48,7 @@ export function extractSunoRecordsFromJson(obj, out = [], depth = 0, seen = new 
   const clipObj = obj.clip && typeof obj.clip === 'object' ? obj.clip : obj;
   const rawId = clipObj.id || clipObj.clip_id || obj.clip_id || '';
   const uuid = extractSunoUuid(rawId);
-  const audioUrl = pickAudioUrlFromClip(clipObj) || (uuid && clipObj.status === 'complete' ? `https://cdn1.suno.ai/${uuid}.mp3` : '');
+  const audioUrl = pickAudioUrlFromClip(clipObj) || (uuid ? `https://audiopipe.suno.ai/?item_id=${uuid}` : '');
   const videoUrl = typeof clipObj.video_url === 'string' && clipObj.video_url.startsWith('http') ? clipObj.video_url : '';
   const thumbUrl = clipObj.image_large_url || clipObj.image_url || clipObj.avatar_image_url || '';
 
@@ -148,6 +148,22 @@ export function extractSunoRecordFromAudioUrl(url) {
   };
 }
 
+export function buildSunoAudioCandidates(item, fallbackId = '') {
+  const urls = [];
+  const add = (u) => {
+    const clean = String(u || '').trim();
+    if (clean.startsWith('http') && !urls.includes(clean)) urls.push(clean);
+  };
+  add(item?.url);
+  const uuid = extractSunoUuid(item?.pk) || extractSunoUuid(item?.url) || extractSunoUuid(fallbackId);
+  if (uuid) {
+    add(`https://audiopipe.suno.ai/?item_id=${uuid}`);
+    add(`https://cdn1.suno.ai/${uuid}.mp3`);
+    add(`https://cdn2.suno.ai/${uuid}.mp3`);
+  }
+  return urls;
+}
+
 export const sunoAdapter = {
   id: 'suno',
   code: 'SN',
@@ -169,7 +185,7 @@ export const sunoAdapter = {
   ],
   keywords: ['audio_url', 'suno.ai', 'suno.com', 'clip_id', 'major_model_version', 'display_name'],
   cardSelector: '[data-clip-id], [data-testid*="clip" i], [data-testid*="song" i], div[role="row"]',
-  preferInPageBlobFetch: false,
+  preferInPageBlobFetch: true,
   extractRecordsFromJson: extractSunoRecordsFromJson,
 
   parseRoute(pathname) {
@@ -211,7 +227,7 @@ export const sunoAdapter = {
         pk: uuid,
         kind: 'audio',
         ext: 'mp3',
-        url: `https://cdn1.suno.ai/${uuid}.mp3`,
+        url: `https://audiopipe.suno.ai/?item_id=${uuid}`,
         thumb: `https://cdn1.suno.ai/image_${uuid}.jpeg`,
         label: 'Audio (MP3)',
         recommended: true,

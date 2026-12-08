@@ -17,6 +17,7 @@ import { stripTrackingParams } from '../shared/frame_snapper.js';
 import { createLogger } from '../shared/logger.js';
 import { openPickerModal } from '../social/picker_modal.js';
 import { resolveAdapterForHost } from './registry.js';
+import { buildSunoAudioCandidates, extractSunoUuid } from './adapters/suno.js';
 
 const log = createLogger('platform-ui');
 const adapter = resolveAdapterForHost(window.location.hostname);
@@ -243,9 +244,9 @@ if (adapter && !window.__sspPlatformUiInitialized) {
       const r = await fetch(targetUrl, { credentials: isCdn ? 'omit' : 'include' });
       if (!r.ok) return null;
       const ct = (r.headers.get('content-type') || '').toLowerCase();
-      if (ct.includes('xml') || ct.includes('html') || ct.includes('text/plain')) return null;
+      if (ct.includes('xml') || ct.includes('html') || ct.includes('text/plain') || ct.includes('json')) return null;
       const blob = await r.blob();
-      if (!blob || blob.size < 256) return null;
+      if (!blob || blob.size < (item.kind === 'audio' ? 4096 : 256)) return null;
       await sendBg({ type: 'REGISTER_PENDING_DOWNLOAD_FOLDER', fileName: overrideFilename, folder });
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -284,6 +285,21 @@ if (adapter && !window.__sspPlatformUiInitialized) {
           log.debug('Pinterest image probe failed', err);
         }
       }
+    }
+
+    if (adapter.id === 'suno' && item.kind === 'audio') {
+      const sunoCandidates = buildSunoAudioCandidates(item, meta.code);
+      for (const cand of sunoCandidates) {
+        try {
+          const candExt = inferAudioExt(cand);
+          const candName = filename.replace(/\.[a-z0-9]+$/i, `.${candExt}`);
+          const resBlob = await tryBlobDownload(cand, candName);
+          if (resBlob) return resBlob;
+        } catch (err) {
+          log.debug('Suno audio candidate failed', cand, err);
+        }
+      }
+      return { ok: false, error: 'Audio stream unavailable or still processing. Play the track once and try again.', filename, folder };
     }
 
     if (adapter.preferInPageBlobFetch || String(item.url).startsWith('blob:')) {
@@ -825,15 +841,72 @@ if (adapter && !window.__sspPlatformUiInitialized) {
   window.addEventListener('beforeunload', () => liveRecorder.handleBeforeUnload());
   window.addEventListener('pagehide', () => liveRecorder.handleBeforeUnload());
 
+  function mountSunoRowDownloadButtons() {
+    if (adapter.id !== 'suno') return;
+    const links = document.querySelectorAll('a[href*="/song/"]');
+    for (const link of links) {
+      const uuid = extractSunoUuid(link.getAttribute('href') || link.href);
+      if (!uuid) continue;
+      let row = link.parentElement;
+      let foundRow = null;
+      for (let depth = 0; depth < 7 && row && row !== document.body; depth++) {
+        const rect = row.getBoundingClientRect();
+        if (rect.width >= 260 && rect.height >= 42 && rect.height <= 190) {
+          const songLinks = Array.from(row.querySelectorAll('a[href*="/song/"]'));
+          const uniqueIds = new Set(songLinks.map((a) => extractSunoUuid(a.getAttribute('href') || a.href)).filter(Boolean));
+          if (uniqueIds.size === 1) {
+            foundRow = row;
+          } else if (uniqueIds.size > 1) {
+            break;
+          }
+        }
+        row = row.parentElement;
+      }
+      if (!foundRow || foundRow.querySelector(`[data-ssp-suno-dl-btn="${uuid}"]`)) continue;
+
+      const songTitle = String(link.textContent || '').trim();
+      const dlBtn = document.createElement('button');
+      dlBtn.type = 'button';
+      dlBtn.className = 'dig-suno-row-dl';
+      dlBtn.dataset.sspSunoDlBtn = uuid;
+      dlBtn.title = songTitle ? `Download ${songTitle} (MP3)` : 'Download Suno MP3';
+      dlBtn.innerHTML = `${DOWNLOAD_SVG}<span>MP3</span>`;
+      dlBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void handleMediaSave(foundRow, uuid, 'single', dlBtn);
+      });
+
+      const moreBtn = foundRow.querySelector('button[aria-label*="more" i], button[aria-haspopup="menu"]');
+      if (moreBtn && moreBtn.parentElement) {
+        moreBtn.parentElement.insertBefore(dlBtn, moreBtn);
+      } else {
+        foundRow.appendChild(dlBtn);
+      }
+    }
+  }
+
   let lastHref = window.location.href;
   async function init() {
     await loadPrefs();
     initPlatformHoverOverlay();
     syncFloatingBar();
-    window.addEventListener('popstate', () => syncFloatingBar());
+    if (adapter.id === 'suno') {
+      mountSunoRowDownloadButtons();
+      let sunoTimer = null;
+      const obs = new MutationObserver(() => {
+        if (sunoTimer) return;
+        sunoTimer = setTimeout(() => {
+          sunoTimer = null;
+          mountSunoRowDownloadButtons();
+        }, 350);
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+    }
+    window.addEventListener('popstate', () => { syncFloatingBar(); mountSunoRowDownloadButtons(); });
     window.addEventListener('yt-navigate-finish', () => syncFloatingBar());
     setInterval(() => {
-      if (window.location.href !== lastHref) { lastHref = window.location.href; syncFloatingBar(); }
+      if (window.location.href !== lastHref) { lastHref = window.location.href; syncFloatingBar(); mountSunoRowDownloadButtons(); }
     }, 800);
   }
 

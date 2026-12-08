@@ -5024,7 +5024,7 @@ ${author}: ${text}`);
     const clipObj = obj.clip && typeof obj.clip === "object" ? obj.clip : obj;
     const rawId = clipObj.id || clipObj.clip_id || obj.clip_id || "";
     const uuid = extractSunoUuid(rawId);
-    const audioUrl = pickAudioUrlFromClip(clipObj) || (uuid && clipObj.status === "complete" ? `https://cdn1.suno.ai/${uuid}.mp3` : "");
+    const audioUrl = pickAudioUrlFromClip(clipObj) || (uuid ? `https://audiopipe.suno.ai/?item_id=${uuid}` : "");
     const videoUrl = typeof clipObj.video_url === "string" && clipObj.video_url.startsWith("http") ? clipObj.video_url : "";
     const thumbUrl = clipObj.image_large_url || clipObj.image_url || clipObj.avatar_image_url || "";
     if (uuid && (audioUrl || videoUrl) && !seenIds.has(uuid)) {
@@ -5090,6 +5090,21 @@ ${author}: ${text}`);
     }
     return out;
   }
+  function buildSunoAudioCandidates(item, fallbackId = "") {
+    const urls = [];
+    const add = (u) => {
+      const clean = String(u || "").trim();
+      if (clean.startsWith("http") && !urls.includes(clean)) urls.push(clean);
+    };
+    add(item?.url);
+    const uuid = extractSunoUuid(item?.pk) || extractSunoUuid(item?.url) || extractSunoUuid(fallbackId);
+    if (uuid) {
+      add(`https://audiopipe.suno.ai/?item_id=${uuid}`);
+      add(`https://cdn1.suno.ai/${uuid}.mp3`);
+      add(`https://cdn2.suno.ai/${uuid}.mp3`);
+    }
+    return urls;
+  }
   var sunoAdapter = {
     id: "suno",
     code: "SN",
@@ -5111,7 +5126,7 @@ ${author}: ${text}`);
     ],
     keywords: ["audio_url", "suno.ai", "suno.com", "clip_id", "major_model_version", "display_name"],
     cardSelector: '[data-clip-id], [data-testid*="clip" i], [data-testid*="song" i], div[role="row"]',
-    preferInPageBlobFetch: false,
+    preferInPageBlobFetch: true,
     extractRecordsFromJson: extractSunoRecordsFromJson,
     parseRoute(pathname) {
       const song = String(pathname || "").match(/^\/song\/([0-9a-f-]{36})/i);
@@ -5150,7 +5165,7 @@ ${author}: ${text}`);
           pk: uuid,
           kind: "audio",
           ext: "mp3",
-          url: `https://cdn1.suno.ai/${uuid}.mp3`,
+          url: `https://audiopipe.suno.ai/?item_id=${uuid}`,
           thumb: `https://cdn1.suno.ai/image_${uuid}.jpeg`,
           label: "Audio (MP3)",
           recommended: true,
@@ -5547,6 +5562,47 @@ ${author}: ${text}`);
       appendVideoUtilityButtons(bar, liveRecorder, { enableSnap: prefs.enableSnapAndCleanLink !== false, onToast: showToast });
       document.body.appendChild(bar);
       attachFloatingBarEnhancements(bar, { allowMinimize: true, forceExpanded: false });
+    }, mountSunoRowDownloadButtons = function() {
+      if (adapter.id !== "suno") return;
+      const links = document.querySelectorAll('a[href*="/song/"]');
+      for (const link of links) {
+        const uuid = extractSunoUuid(link.getAttribute("href") || link.href);
+        if (!uuid) continue;
+        let row = link.parentElement;
+        let foundRow = null;
+        for (let depth = 0; depth < 7 && row && row !== document.body; depth++) {
+          const rect = row.getBoundingClientRect();
+          if (rect.width >= 260 && rect.height >= 42 && rect.height <= 190) {
+            const songLinks = Array.from(row.querySelectorAll('a[href*="/song/"]'));
+            const uniqueIds = new Set(songLinks.map((a) => extractSunoUuid(a.getAttribute("href") || a.href)).filter(Boolean));
+            if (uniqueIds.size === 1) {
+              foundRow = row;
+            } else if (uniqueIds.size > 1) {
+              break;
+            }
+          }
+          row = row.parentElement;
+        }
+        if (!foundRow || foundRow.querySelector(`[data-ssp-suno-dl-btn="${uuid}"]`)) continue;
+        const songTitle = String(link.textContent || "").trim();
+        const dlBtn = document.createElement("button");
+        dlBtn.type = "button";
+        dlBtn.className = "dig-suno-row-dl";
+        dlBtn.dataset.sspSunoDlBtn = uuid;
+        dlBtn.title = songTitle ? `Download ${songTitle} (MP3)` : "Download Suno MP3";
+        dlBtn.innerHTML = `${DOWNLOAD_SVG2}<span>MP3</span>`;
+        dlBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          void handleMediaSave(foundRow, uuid, "single", dlBtn);
+        });
+        const moreBtn = foundRow.querySelector('button[aria-label*="more" i], button[aria-haspopup="menu"]');
+        if (moreBtn && moreBtn.parentElement) {
+          moreBtn.parentElement.insertBefore(dlBtn, moreBtn);
+        } else {
+          foundRow.appendChild(dlBtn);
+        }
+      }
     };
     window.__sspPlatformUiInitialized = true;
     const bridge = createWindowBridge("SSP_PLATFORM_BRIDGE", "ISOLATED", "data-ssp-platform-nonce");
@@ -5672,9 +5728,9 @@ ${author}: ${text}`);
         const r = await fetch(targetUrl, { credentials: isCdn ? "omit" : "include" });
         if (!r.ok) return null;
         const ct = (r.headers.get("content-type") || "").toLowerCase();
-        if (ct.includes("xml") || ct.includes("html") || ct.includes("text/plain")) return null;
+        if (ct.includes("xml") || ct.includes("html") || ct.includes("text/plain") || ct.includes("json")) return null;
         const blob = await r.blob();
-        if (!blob || blob.size < 256) return null;
+        if (!blob || blob.size < (item.kind === "audio" ? 4096 : 256)) return null;
         await sendBg({ type: "REGISTER_PENDING_DOWNLOAD_FOLDER", fileName: overrideFilename, folder });
         const blobUrl = URL.createObjectURL(blob);
         const a = document.createElement("a");
@@ -5716,6 +5772,20 @@ ${author}: ${text}`);
             log7.debug("Pinterest image probe failed", err);
           }
         }
+      }
+      if (adapter.id === "suno" && item.kind === "audio") {
+        const sunoCandidates = buildSunoAudioCandidates(item, meta.code);
+        for (const cand of sunoCandidates) {
+          try {
+            const candExt = inferAudioExt(cand);
+            const candName = filename.replace(/\.[a-z0-9]+$/i, `.${candExt}`);
+            const resBlob = await tryBlobDownload(cand, candName);
+            if (resBlob) return resBlob;
+          } catch (err) {
+            log7.debug("Suno audio candidate failed", cand, err);
+          }
+        }
+        return { ok: false, error: "Audio stream unavailable or still processing. Play the track once and try again.", filename, folder };
       }
       if (adapter.preferInPageBlobFetch || String(item.url).startsWith("blob:")) {
         try {
@@ -6062,12 +6132,28 @@ ${author}: ${text}`);
       await loadPrefs();
       initPlatformHoverOverlay();
       syncFloatingBar();
-      window.addEventListener("popstate", () => syncFloatingBar());
+      if (adapter.id === "suno") {
+        mountSunoRowDownloadButtons();
+        let sunoTimer = null;
+        const obs = new MutationObserver(() => {
+          if (sunoTimer) return;
+          sunoTimer = setTimeout(() => {
+            sunoTimer = null;
+            mountSunoRowDownloadButtons();
+          }, 350);
+        });
+        obs.observe(document.body, { childList: true, subtree: true });
+      }
+      window.addEventListener("popstate", () => {
+        syncFloatingBar();
+        mountSunoRowDownloadButtons();
+      });
       window.addEventListener("yt-navigate-finish", () => syncFloatingBar());
       setInterval(() => {
         if (window.location.href !== lastHref) {
           lastHref = window.location.href;
           syncFloatingBar();
+          mountSunoRowDownloadButtons();
         }
       }, 800);
     }

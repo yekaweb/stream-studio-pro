@@ -18,7 +18,7 @@ import {
 } from '../src/platforms/adapters/gaming_live.js';
 import { discordAdapter, steamAdapter, extractDiscordRecordsFromJson } from '../src/platforms/adapters/discord_steam.js';
 import { youtubeAdapter, extractYouTubeRecordsFromJson, mergeYouTubeRecords } from '../src/platforms/adapters/youtube.js';
-import { sunoAdapter, extractSunoRecordsFromJson, extractSunoRecordFromAudioUrl } from '../src/platforms/adapters/suno.js';
+import { sunoAdapter, extractSunoRecordsFromJson, extractSunoRecordFromAudioUrl, buildSunoAudioCandidates } from '../src/platforms/adapters/suno.js';
 
 test('resolveAdapterForHost matches all 22 dedicated registry adapters and returns null for unknown hosts', () => {
   const cases = [
@@ -459,4 +459,9 @@ test('sunoAdapter parses song routes, feed JSON, and direct audio CDN URLs', () 
   assert.ok(direct);
   assert.equal(direct.id, 'abcdef12-3456-7890-abcd-ef1234567890');
   assert.equal(direct.items[0].kind, 'audio');
+
+  const cands = buildSunoAudioCandidates(direct.items[0]);
+  assert.equal(cands[0], 'https://cdn1.suno.ai/abcdef12-3456-7890-abcd-ef1234567890.mp3');
+  assert.ok(cands.includes('https://audiopipe.suno.ai/?item_id=abcdef12-3456-7890-abcd-ef1234567890'));
+  assert.ok(cands.includes('https://cdn2.suno.ai/abcdef12-3456-7890-abcd-ef1234567890.mp3'));
 });

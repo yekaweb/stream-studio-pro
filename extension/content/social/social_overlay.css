@@ -66,6 +66,46 @@
   background: #ffffff !important;
 }
 
+.dig-suno-row-dl {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  height: 28px !important;
+  padding: 0 10px !important;
+  margin: 0 6px !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  background: rgba(18, 22, 28, 0.85) !important;
+  color: #f8fafc !important;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  line-height: 1 !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease !important;
+  z-index: 20 !important;
+}
+
+.dig-suno-row-dl svg {
+  width: 13px !important;
+  height: 13px !important;
+  fill: currentColor !important;
+  flex-shrink: 0 !important;
+}
+
+.dig-suno-row-dl:hover:not(:disabled) {
+  background: #10b981 !important;
+  border-color: #34d399 !important;
+  color: #04130d !important;
+  transform: translateY(-1px) !important;
+}
+
+.dig-suno-row-dl:disabled {
+  opacity: 0.6 !important;
+  cursor: wait !important;
+}
+
 #sspVideoControlBar {
   position: fixed !important;
   z-index: 2147483645 !important;
